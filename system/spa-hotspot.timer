@@ -1,0 +1,9 @@
+[Unit]
+Description=Check every 2 minutes whether the Spa hotspot is needed
+
+[Timer]
+OnBootSec=75
+OnUnitActiveSec=120
+
+[Install]
+WantedBy=timers.target

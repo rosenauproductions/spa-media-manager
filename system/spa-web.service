@@ -1,0 +1,18 @@
+[Unit]
+Description=SpaCast web app
+After=mpd.service
+Wants=mpd.service
+
+[Service]
+User=@USER@
+EnvironmentFile=/etc/spa-media-manager.env
+WorkingDirectory=@APP@
+ExecStart=@APP@/.venv/bin/python -m spa.web
+Restart=always
+RestartSec=3
+# Lets a normal user listen on port 80.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

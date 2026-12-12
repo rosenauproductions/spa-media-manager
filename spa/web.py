@@ -1,0 +1,1012 @@
+"""Web app + JSON API. Run with: python -m spa.web"""
+from __future__ import annotations
+
+import base64
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import shutil
+import subprocess
+import uuid
+import zipfile
+from pathlib import Path
+
+from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import auth, config, drive, library, media_tools, music, sonos, sysinfo, youtube
+from . import player as player_mod
+from .outputs import manager as output_manager
+
+STATIC = Path(__file__).parent / "static"
+MUSIC_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", ".wma", ".aif", ".aiff", ".webm"}
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    config.ensure_dirs()
+    if os.environ.get("SPA_NO_BACKGROUND") != "1":
+        output_manager.start()
+        drive.start()
+    yield
+
+
+app = FastAPI(title="SpaCast Music and Video", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
+
+
+# ---------------- auth ----------------
+@app.middleware("http")
+async def auth_gate(request: Request, call_next):
+    remote = auth.is_remote(request.headers)
+    user = auth.user_from_token(request.cookies.get(auth.COOKIE))
+    if user is None and not remote:
+        if not auth.users():
+            user = {"username": "setup", "role": "admin", "setup": True}  # first run, local only
+        elif not config.load_settings().get("local_login", True):
+            user = {"username": "local", "role": "admin"}
+    request.state.user = user
+    request.state.remote = remote
+    # CSRF guard: changes must come from our own page (fetch sets this header; other sites can't).
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.url.path.startswith("/api/") \
+            and request.headers.get("x-spa") != "1":
+        return JSONResponse({"detail": "Missing request header"}, status_code=403)
+    if not auth.allowed(user, request.method, request.url.path):
+        return JSONResponse({"detail": "Please log in" if user is None else "Admins only"},
+                            status_code=401 if user is None else 403)
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    resp.headers.setdefault("Content-Security-Policy",
+                            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+                            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+    return resp
+
+
+@app.exception_handler(auth.AuthError)
+async def auth_error(_, e):
+    return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+@app.exception_handler(music.MusicError)
+async def music_error(_, e):
+    return JSONResponse({"detail": str(e)}, status_code=503)
+
+
+@app.exception_handler(sonos.SonosError)
+async def sonos_error(_, e):
+    return JSONResponse({"detail": str(e)}, status_code=503)
+
+
+def bad(msg: str, code: int = 400):
+    raise HTTPException(code, msg)
+
+
+# ---------------- pages ----------------
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# ---------------- music player ----------------
+@app.get("/api/music/status")
+def music_status():
+    return music.status()
+
+
+@app.post("/api/music/control")
+def music_control(action: str = Body(..., embed=True)):
+    music.control(action)
+    return music.status()
+
+
+@app.post("/api/music/volume")
+def music_volume(volume: int = Body(..., embed=True)):
+    music.set_volume(volume)
+    return {"ok": True}
+
+
+@app.post("/api/music/seek")
+def music_seek(seconds: float = Body(..., embed=True)):
+    music.seek(seconds)
+    return {"ok": True}
+
+
+@app.post("/api/music/mode")
+def music_mode(body: dict = Body(...)):
+    music.set_mode(body.get("random"), body.get("repeat"))
+    return {"ok": True}
+
+
+@app.get("/api/music/queue")
+def music_queue():
+    return music.queue()
+
+
+@app.post("/api/music/queue/add")
+def queue_add(body: dict = Body(...)):
+    uris = body.get("uris") or []
+    if not uris:
+        bad("Nothing to add")
+    music.queue_add(uris, bool(body.get("play_now")))
+    return {"ok": True}
+
+
+@app.post("/api/music/queue/{op}")
+def queue_op(op: str, body: dict = Body(default={})):
+    if op == "play":
+        music.queue_play(body["pos"])
+    elif op == "remove":
+        music.queue_remove(body["pos"])
+    elif op == "move":
+        music.queue_move(body["from"], body["to"])
+    elif op == "clear":
+        music.queue_clear()
+    else:
+        bad("Unknown queue action", 404)
+    return {"ok": True}
+
+
+# ---------------- music library ----------------
+@app.get("/api/music/library")
+def music_library():
+    return music.library()
+
+
+@app.post("/api/music/rescan")
+def music_rescan():
+    music.update_library()
+    return {"ok": True}
+
+
+@app.post("/api/music/upload")
+async def music_upload(files: list[UploadFile] = File(...)):
+    saved = []
+    dest_dir = config.MUSIC_DIR / "Uploads"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        if Path(f.filename or "").suffix.lower() not in MUSIC_EXT:
+            continue
+        dest = media_tools.unique_path(dest_dir, f.filename)
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                out.write(chunk)
+        saved.append(str(dest.relative_to(config.MUSIC_DIR)))
+    if not saved:
+        bad("No music files found (mp3, m4a, flac, ogg, opus, wav …)")
+    music.update_library()
+    return {"saved": saved}
+
+
+@app.post("/api/music/delete")
+def music_delete(files: list[str] = Body(..., embed=True)):
+    removed = 0
+    for rel in files:
+        try:
+            p = media_tools.inside(config.MUSIC_DIR, rel)
+        except ValueError:
+            continue
+        if p.is_file():
+            p.unlink()
+            removed += 1
+    music.update_library()
+    return {"removed": removed}
+
+
+@app.get("/api/music/download")
+def music_download(file: str):
+    try:
+        p = media_tools.inside(config.MUSIC_DIR, file)
+    except ValueError:
+        bad("Bad path")
+    if not p.is_file():
+        bad("Not found", 404)
+    return FileResponse(p, filename=p.name)
+
+
+# ---------------- music playlists ----------------
+@app.get("/api/music/playlists")
+def pl_list():
+    return music.playlists()
+
+
+@app.post("/api/music/playlists")
+def pl_create(body: dict = Body(...)):
+    name = (body.get("name") or "").strip()
+    if not name or "/" in name:
+        bad("Give the playlist a name")
+    if body.get("from_queue"):
+        music.playlist_save_queue(name)
+    else:
+        music.playlist_create(name, body.get("uris") or [])
+    return {"ok": True}
+
+
+@app.get("/api/music/playlists/{name}")
+def pl_get(name: str):
+    return music.playlist_tracks(name)
+
+
+@app.post("/api/music/playlists/{name}/{op}")
+def pl_op(name: str, op: str, body: dict = Body(default={})):
+    if op == "add":
+        music.playlist_add(name, body.get("uris") or [])
+    elif op == "remove":
+        music.playlist_remove(name, body["pos"])
+    elif op == "rename":
+        music.playlist_rename(name, body["name"].strip())
+    elif op == "play":
+        music.playlist_play(name, bool(body.get("shuffle")))
+    elif op == "queue":
+        for t in music.playlist_tracks(name):
+            music.queue_add([t["file"]])
+    else:
+        bad("Unknown playlist action", 404)
+    return {"ok": True}
+
+
+@app.delete("/api/music/playlists/{name}")
+def pl_delete(name: str):
+    music.playlist_delete(name)
+    return {"ok": True}
+
+
+# ---------------- web radio streams ----------------
+def _streams() -> list[dict]:
+    return config.read_json(config.STREAMS_FILE, [])
+
+
+@app.get("/api/streams")
+def streams_list():
+    return _streams()
+
+
+@app.post("/api/streams")
+def streams_add(body: dict = Body(...)):
+    url = (body.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        bad("Stream link must start with http:// or https://")
+    s = _streams()
+    item = {"id": library.new_id(), "name": (body.get("name") or url).strip(), "url": url}
+    s.append(item)
+    config.write_json(config.STREAMS_FILE, s)
+    return item
+
+
+@app.put("/api/streams/{sid}")
+def streams_edit(sid: str, body: dict = Body(...)):
+    s = _streams()
+    for item in s:
+        if item["id"] == sid:
+            item.update({k: v for k, v in body.items() if k in ("name", "url")})
+    config.write_json(config.STREAMS_FILE, s)
+    return {"ok": True}
+
+
+@app.delete("/api/streams/{sid}")
+def streams_delete(sid: str):
+    config.write_json(config.STREAMS_FILE, [x for x in _streams() if x["id"] != sid])
+    return {"ok": True}
+
+
+@app.post("/api/streams/{sid}/play")
+def streams_play(sid: str):
+    item = next((x for x in _streams() if x["id"] == sid), None)
+    if not item:
+        bad("Not found", 404)
+    music.queue_add([item["url"]], play_now=True)
+    return {"ok": True}
+
+
+# ---------------- YouTube audio ----------------
+@app.post("/api/youtube")
+def yt_download(body: dict = Body(...)):
+    url = (body.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        bad("Paste a full link")
+    return youtube.download(url, bool(body.get("playlist")), body.get("add_to") or None)
+
+
+@app.get("/api/youtube/jobs")
+def yt_jobs():
+    return youtube.jobs()
+
+
+@app.post("/api/youtube/play")
+def yt_play(url: str = Body(..., embed=True)):
+    try:
+        direct = youtube.stream_url(url)
+    except Exception as e:
+        bad(str(e))
+    music.queue_add([direct], play_now=True)
+    return {"ok": True}
+
+
+# ---------------- Spotify Connect (raspotify) ----------------
+@app.get("/api/spotify")
+def spotify_status():
+    return {
+        "active": sysinfo.service_active("raspotify"),
+        "name": config.load_settings().get("spotify_name", "SpaCast"),
+    }
+
+
+@app.post("/api/spotify")
+def spotify_set(body: dict = Body(...)):
+    if "name" in body:
+        name = body["name"].strip()
+        r = sysinfo.admin("spotify-name", name)
+        if not r["ok"]:
+            bad(r["output"] or "Could not rename")
+        config.save_settings({"spotify_name": name})
+    if "enabled" in body:
+        r = sysinfo.admin("spotify", "on" if body["enabled"] else "off")
+        if not r["ok"]:
+            bad(r["output"] or "Could not change Spotify")
+    return spotify_status()
+
+
+# ---------------- speakers: jack + Sonos ----------------
+@app.get("/api/outputs")
+def outputs_get():
+    out = config.load_settings()["outputs"]
+    return {"jack": out.get("jack", True), "sonos": out.get("sonos", []), "last_error": output_manager.last_error}
+
+
+@app.put("/api/outputs")
+def outputs_put(body: dict = Body(...)):
+    new = {"jack": bool(body.get("jack", True)), "sonos": list(body.get("sonos") or [])}
+    if not new["jack"] and not new["sonos"]:
+        bad("Pick at least one speaker")
+    config.save_settings({"outputs": new})
+    output_manager.last_error = ""
+    output_manager.poke()
+    return new
+
+
+@app.get("/api/sonos")
+def sonos_list(refresh: bool = False):
+    return sonos.discover(force=refresh)
+
+
+@app.post("/api/sonos/{uid}/{op}")
+def sonos_op(uid: str, op: str, body: dict = Body(default={})):
+    if op == "play":
+        sonos.play(uid)
+    elif op == "stop":
+        sonos.stop(uid)
+    elif op == "volume":
+        sonos.set_volume(uid, body["volume"])
+    else:
+        bad("Unknown action", 404)
+    return {"ok": True}
+
+
+# ---------------- signage (screen) ----------------
+def _player_state() -> dict:
+    return config.read_json(config.SIGNAGE_STATE, {})
+
+
+@app.get("/api/signage")
+def signage_all():
+    data = library.load()
+    plan = library.resolve(data)
+    return {
+        **data,
+        "now": {"label": plan["label"], "source": plan["source"], "count": len(plan["items"]),
+                "items": [a["id"] for a in plan["items"]]},
+        "player": _player_state(),
+        "server_time": dt.datetime.now().isoformat(timespec="seconds"),
+        "image_seconds": config.load_settings()["signage"]["image_seconds"],
+        "imports": media_tools.import_jobs(),
+    }
+
+
+@app.post("/api/signage/upload")
+async def signage_upload(files: list[UploadFile] = File(...)):
+    added = []
+    for f in files:
+        if not library.kind_for(f.filename or ""):
+            continue
+        dest = media_tools.unique_path(config.SIGNAGE_DIR, f.filename)
+        with dest.open("wb") as out:
+            while chunk := await f.read(1024 * 1024):
+                out.write(chunk)
+        added.append(media_tools.register_asset(dest))
+    if not added:
+        bad("No videos or images found (mp4, mov, mkv, jpg, png …)")
+    return {"added": added}
+
+
+@app.post("/api/signage/import-url")
+def signage_import(body: dict = Body(...)):
+    url = (body.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        bad("Paste a full link")
+    return media_tools.import_url(url, body.get("name") or None)
+
+
+ASSET_FIELDS = {"name", "enabled", "duration", "start_date", "end_date"}
+
+
+@app.put("/api/signage/assets/{aid}")
+def asset_edit(aid: str, body: dict = Body(...)):
+    with library.Store() as d:
+        a = next((x for x in d["assets"] if x["id"] == aid), None)
+        if not a:
+            bad("Not found", 404)
+        for k in ASSET_FIELDS & body.keys():
+            a[k] = body[k]
+        if a.get("duration") in ("", 0):
+            a["duration"] = None
+    return a
+
+
+@app.post("/api/signage/assets/bulk")
+def asset_bulk(body: dict = Body(...)):
+    ids, action = set(body.get("ids") or []), body.get("action")
+    if action == "delete":
+        for aid in ids:
+            drive.delete_asset(aid)
+        return {"ok": True}
+    with library.Store() as d:
+        for a in d["assets"]:
+            if a["id"] in ids:
+                if action == "enable":
+                    a["enabled"] = True
+                elif action == "disable":
+                    a["enabled"] = False
+        if action == "add_to_playlist":
+            pl = next((p for p in d["playlists"] if p["id"] == body.get("playlist_id")), None)
+            if not pl:
+                bad("Pick a playlist")
+            order = [a["id"] for a in d["assets"] if a["id"] in ids]
+            pl.setdefault("items", []).extend({"asset_id": i} for i in order)
+    return {"ok": True}
+
+
+@app.delete("/api/signage/assets/{aid}")
+def asset_delete(aid: str):
+    drive.delete_asset(aid)
+    return {"ok": True}
+
+
+@app.post("/api/signage/assets/reorder")
+def asset_reorder(ids: list[str] = Body(..., embed=True)):
+    with library.Store() as d:
+        pos = {i: n for n, i in enumerate(ids)}
+        d["assets"].sort(key=lambda a: pos.get(a["id"], 10**6))
+    return {"ok": True}
+
+
+@app.get("/api/signage/assets/{aid}/download")
+def asset_download(aid: str):
+    a = next((x for x in library.load()["assets"] if x["id"] == aid), None)
+    if not a or not library.asset_path(a).exists():
+        bad("Not found", 404)
+    return FileResponse(library.asset_path(a), filename=a["filename"])
+
+
+@app.get("/api/signage/assets/{aid}/thumb")
+def asset_thumb(aid: str):
+    p = config.THUMBS_DIR / f"{aid}.jpg"
+    if p.exists():
+        return FileResponse(p, headers={"Cache-Control": "max-age=3600"})
+    a = next((x for x in library.load()["assets"] if x["id"] == aid), None)
+    if a and a["kind"] == "image" and library.asset_path(a).exists():
+        return FileResponse(library.asset_path(a))
+    bad("No thumbnail yet", 404)
+
+
+def _clean_playlist(body: dict, existing: dict | None = None) -> dict:
+    pl = dict(existing or {"id": library.new_id()})
+    if "name" in body:
+        pl["name"] = (body["name"] or "").strip() or "Untitled"
+    if "items" in body:
+        pl["items"] = [
+            {"asset_id": i["asset_id"], **({"duration": i["duration"]} if i.get("duration") else {})}
+            for i in body["items"] if i.get("asset_id")
+        ]
+    if "shuffle" in body:
+        pl["shuffle"] = bool(body["shuffle"])
+    pl.setdefault("items", [])
+    pl.setdefault("name", "Untitled")
+    return pl
+
+
+@app.post("/api/signage/playlists")
+def vpl_create(body: dict = Body(...)):
+    pl = _clean_playlist(body)
+    with library.Store() as d:
+        d["playlists"].append(pl)
+    return pl
+
+
+@app.put("/api/signage/playlists/{pid}")
+def vpl_edit(pid: str, body: dict = Body(...)):
+    with library.Store() as d:
+        for n, p in enumerate(d["playlists"]):
+            if p["id"] == pid:
+                d["playlists"][n] = _clean_playlist(body, p)
+                return d["playlists"][n]
+    bad("Not found", 404)
+
+
+@app.delete("/api/signage/playlists/{pid}")
+def vpl_delete(pid: str):
+    with library.Store() as d:
+        d["playlists"] = [p for p in d["playlists"] if p["id"] != pid]
+        d["schedules"] = [s for s in d["schedules"] if s["playlist_id"] != pid]
+        if d.get("default_playlist") == pid:
+            d["default_playlist"] = library.ALL_ID
+    return {"ok": True}
+
+
+SCHEDULE_FIELDS = {"name", "playlist_id", "days", "start", "end", "enabled", "start_date", "end_date"}
+
+
+def _clean_schedule(body: dict, existing: dict | None = None) -> dict:
+    s = dict(existing or {"id": library.new_id(), "enabled": True, "days": list(range(7)),
+                          "start": "09:00", "end": "17:00", "name": ""})
+    for k in SCHEDULE_FIELDS & body.keys():
+        s[k] = body[k]
+    for k in ("start", "end"):
+        try:
+            library._parse_hm(s[k])
+        except (ValueError, AttributeError):
+            bad(f"Time must look like 09:30 ({k})")
+    s["days"] = sorted({int(x) for x in s.get("days", []) if 0 <= int(x) <= 6})
+    if not s.get("playlist_id"):
+        bad("Pick a playlist for the schedule")
+    return s
+
+
+@app.post("/api/signage/schedules")
+def sched_create(body: dict = Body(...)):
+    s = _clean_schedule(body)
+    with library.Store() as d:
+        d["schedules"].append(s)
+    return s
+
+
+@app.put("/api/signage/schedules/{sid}")
+def sched_edit(sid: str, body: dict = Body(...)):
+    with library.Store() as d:
+        for n, s in enumerate(d["schedules"]):
+            if s["id"] == sid:
+                d["schedules"][n] = _clean_schedule(body, s)
+                return d["schedules"][n]
+    bad("Not found", 404)
+
+
+@app.delete("/api/signage/schedules/{sid}")
+def sched_delete(sid: str):
+    with library.Store() as d:
+        d["schedules"] = [s for s in d["schedules"] if s["id"] != sid]
+    return {"ok": True}
+
+
+@app.post("/api/signage/schedules/reorder")
+def sched_reorder(ids: list[str] = Body(..., embed=True)):
+    with library.Store() as d:
+        pos = {i: n for n, i in enumerate(ids)}
+        d["schedules"].sort(key=lambda s: pos.get(s["id"], 10**6))
+    return {"ok": True}
+
+
+@app.put("/api/signage/settings")
+def signage_settings(body: dict = Body(...)):
+    with library.Store() as d:
+        if "default_playlist" in body:
+            d["default_playlist"] = body["default_playlist"] or library.ALL_ID
+        if "blank" in body:
+            d["blank"] = bool(body["blank"])
+    if "image_seconds" in body:
+        config.save_settings({"signage": {"image_seconds": max(1, int(body["image_seconds"]))}})
+    return {"ok": True}
+
+
+@app.post("/api/signage/play-now")
+def play_now(body: dict = Body(...)):
+    kind, ident = body.get("kind"), body.get("id")
+    if kind not in ("asset", "playlist") or not ident:
+        bad("Pick something to play")
+    minutes = body.get("minutes")
+    until = (dt.datetime.now() + dt.timedelta(minutes=float(minutes))).isoformat(timespec="seconds") if minutes else None
+    with library.Store() as d:
+        d["override"] = {"kind": kind, "id": ident, "until": until}
+        d["blank"] = False
+    return {"ok": True}
+
+
+@app.delete("/api/signage/play-now")
+def play_now_stop():
+    with library.Store() as d:
+        d["override"] = None
+    return {"ok": True}
+
+
+@app.post("/api/signage/skip")
+def signage_skip():
+    return {"ok": player_mod.skip()}
+
+
+# ---------------- Google Drive drop folder ----------------
+@app.get("/api/drive")
+def drive_status():
+    return drive.status()
+
+
+@app.put("/api/drive")
+def drive_settings(body: dict = Body(...)):
+    s = drive.settings()
+    for k in ("enabled", "interval_minutes", "enable_new", "playlist_id", "remove_deleted"):
+        if k in body:
+            s[k] = body[k]
+    if "folder" in body:
+        s["folder_id"] = drive.folder_id_from(body["folder"] or "")
+    if body.get("token"):
+        try:
+            drive.save_token(body["token"])
+        except (ValueError, json.JSONDecodeError) as e:
+            bad(str(e))
+    config.save_settings({"drive": s})
+    drive.run_now()
+    return drive.status()
+
+
+@app.post("/api/drive/sync")
+def drive_sync():
+    drive.run_now()
+    return {"ok": True}
+
+
+@app.delete("/api/drive")
+def drive_disconnect():
+    drive.disconnect()
+    s = drive.settings()
+    s["enabled"] = False
+    config.save_settings({"drive": s})
+    return drive.status()
+
+
+# ---------------- system / admin ----------------
+@app.get("/api/system")
+def system_info():
+    s = config.load_settings()
+    return {
+        "version": sysinfo.version(),
+        "ips": sysinfo.ip_addresses(),
+        "disk": sysinfo.disk(),
+        "time": dt.datetime.now().isoformat(timespec="seconds"),
+        "hotspot": {**s["hotspot"], **sysinfo.hotspot_status()},
+        "audio_cards": sysinfo.audio_cards(),
+        "audio_card": sysinfo.current_audio_card(),
+        "local_login": s.get("local_login", True),
+        "services": {n: sysinfo.service_active(n) for n in ("spa-player", "mpd", "raspotify")},
+    }
+
+
+@app.get("/api/system/check-update")
+def system_check_update():
+    return sysinfo.check_for_update()
+
+
+@app.post("/api/system/{action}")
+def system_action(action: str, body: dict = Body(default={})):
+    if action in ("update", "reboot", "shutdown", "restart-player"):
+        return sysinfo.admin(action)
+    if action == "time":
+        epoch = int(body.get("epoch", 0))
+        if epoch < 1_700_000_000:
+            bad("Bad time")
+        return sysinfo.admin("set-time", str(epoch))
+    if action == "audio-card":
+        card = body.get("card", "")
+        if card not in {c["id"] for c in sysinfo.audio_cards()}:
+            bad("Unknown sound card")
+        return sysinfo.admin("audio-card", card)
+    if action == "hotspot":
+        hs = config.load_settings()["hotspot"]
+        for k in ("enabled", "ssid", "password"):
+            if k in body:
+                hs[k] = body[k]
+        if len(hs["password"]) < 8:
+            bad("Hotspot password needs at least 8 characters")
+        config.save_settings({"hotspot": hs})
+        if body.get("now") in ("start", "stop"):
+            return sysinfo.admin("hotspot", body["now"])
+        return {"ok": True}
+    if action == "local-login":
+        config.save_settings({"local_login": bool(body.get("required", True))})
+        return {"ok": True}
+    bad("Unknown action", 404)
+
+
+@app.get("/api/system/logs")
+def system_logs(service: str = "spa-web"):
+    if service not in ("spa-web", "spa-player", "mpd", "raspotify", "spa-update", "spa-hotspot"):
+        bad("Unknown service")
+    r = subprocess.run(["journalctl", "-u", service, "-n", "200", "--no-pager", "-o", "short"],
+                       capture_output=True, text=True, timeout=10)
+    return {"log": r.stdout or r.stderr}
+
+
+# ---------------- login & users ----------------
+def _set_cookie(resp: Response, request: Request, token: str) -> None:
+    resp.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                    secure=request.state.remote)
+
+
+@app.get("/api/me")
+def me(request: Request):
+    u = request.state.user
+    return {
+        "user": u,
+        "needs_setup": not auth.users(),
+        "remote": request.state.remote,
+        "hostname": os.uname().nodename,
+    }
+
+
+@app.post("/api/setup")
+def setup(request: Request, body: dict = Body(...)):
+    if auth.users():
+        bad("Already set up")
+    if request.state.remote:
+        bad("Create the first admin from the local network", 403)
+    auth.add_user(body.get("username", ""), body.get("password", ""), "admin")
+    resp = JSONResponse({"ok": True})
+    _set_cookie(resp, request, auth.login(body["username"], body["password"], auth.client_ip(request)))
+    return resp
+
+
+@app.post("/api/login")
+def do_login(request: Request, body: dict = Body(...)):
+    token = auth.login(body.get("username", ""), body.get("password", ""), auth.client_ip(request))
+    resp = JSONResponse({"ok": True})
+    _set_cookie(resp, request, token)
+    return resp
+
+
+@app.post("/api/logout")
+def do_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
+@app.post("/api/me/password")
+def change_own_password(request: Request, body: dict = Body(...)):
+    u = request.state.user
+    if not u or u["username"] in ("local", "setup"):
+        bad("Log in first")
+    auth.login(u["username"], body.get("current", ""), auth.client_ip(request))  # verify
+    auth.update_user(u["username"], password=body.get("password", ""))
+    return {"ok": True}
+
+
+@app.get("/api/users")
+def users_list():
+    return auth.public_users()
+
+
+@app.post("/api/users")
+def users_add(body: dict = Body(...)):
+    auth.add_user(body.get("username", ""), body.get("password", ""), body.get("role", "member"))
+    return auth.public_users()
+
+
+@app.put("/api/users/{username}")
+def users_edit(username: str, body: dict = Body(...)):
+    auth.update_user(username, password=body.get("password") or None, role=body.get("role"))
+    return auth.public_users()
+
+
+@app.delete("/api/users/{username}")
+def users_delete(username: str, request: Request):
+    if request.state.user and request.state.user["username"] == username:
+        bad("You can't delete yourself")
+    auth.delete_user(username)
+    return auth.public_users()
+
+
+# ---------------- Wi-Fi ----------------
+@app.get("/api/wifi")
+def wifi_scan():
+    r = sysinfo.admin("wifi-scan", timeout=30)
+    nets: dict[str, dict] = {}
+    for line in r["output"].splitlines():
+        parts = line.replace("\\:", "\x00").split(":")
+        if len(parts) < 4:
+            continue
+        in_use, ssid, signal, security = [p.replace("\x00", ":") for p in parts[:4]]
+        if not ssid:
+            continue
+        cur = nets.get(ssid)
+        if not cur or int(signal or 0) > cur["signal"]:
+            nets[ssid] = {"ssid": ssid, "signal": int(signal or 0), "secure": bool(security.strip()),
+                          "connected": in_use.strip() == "*"}
+    saved = sysinfo.admin("wifi-saved")["output"].splitlines()
+    return {"networks": sorted(nets.values(), key=lambda n: -n["signal"]), "saved": saved,
+            **sysinfo.hotspot_status()}
+
+
+@app.post("/api/wifi/join")
+def wifi_join(body: dict = Body(...)):
+    ssid = (body.get("ssid") or "").strip()
+    if not ssid:
+        bad("Pick a network")
+    env = {"WIFI_PSK": body.get("password") or ""}
+    return sysinfo.admin("wifi-join", ssid, env=env)
+
+
+@app.post("/api/wifi/forget")
+def wifi_forget(name: str = Body(..., embed=True)):
+    return sysinfo.admin("wifi-forget", name)
+
+
+# ---------------- remote access (Cloudflare tunnel) ----------------
+@app.get("/api/remote")
+def remote_status():
+    named = sysinfo.service_active("spa-remote")
+    quick = sysinfo.service_active("spa-remote-quick")
+    url = config.load_settings().get("remote_url", "")
+    if quick:
+        url = sysinfo.quick_tunnel_url() or ""
+    return {"mode": "token" if named else "quick" if quick else "off", "url": url,
+            "installed": bool(shutil.which("cloudflared"))}
+
+
+@app.post("/api/remote")
+def remote_set(body: dict = Body(...)):
+    mode = body.get("mode")
+    if mode == "token":
+        if body.get("url"):
+            config.save_settings({"remote_url": body["url"].strip()})
+        tok = (body.get("token") or "").strip()
+        if tok.startswith("cloudflared"):  # they pasted the whole install command
+            tok = tok.split()[-1]
+        r = sysinfo.admin("remote-token", env={"SPA_TOKEN": tok})
+    elif mode == "quick":
+        r = sysinfo.admin("remote-quick")
+    elif mode == "off":
+        r = sysinfo.admin("remote-off")
+    else:
+        bad("mode must be token, quick or off")
+    if not r["ok"]:
+        bad(r["output"] or "Failed")
+    return r
+
+
+# ---------------- installable app (PWA) + shortcut files ----------------
+@app.get("/manifest.webmanifest")
+def manifest():
+    name = "SpaCast"
+    return JSONResponse({
+        "name": "SpaCast Music and Video", "short_name": name, "start_url": "/", "scope": "/",
+        "display": "standalone", "background_color": "#0f1a1c", "theme_color": "#0f1a1c",
+        "icons": [
+            {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+            {"src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png",
+             "purpose": "maskable"},
+        ],
+    }, media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return FileResponse(STATIC / "icons" / "icon-192.png")
+
+
+def _base_url(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/"
+
+
+@app.get("/shortcut/{platform}")
+def shortcut(platform: str, request: Request):
+    url = _base_url(request)
+    name = "SpaCast"
+    if platform == "windows":
+        icon = url + "favicon.ico"
+        body = f"[InternetShortcut]\r\nURL={url}\r\nIconFile={icon}\r\nIconIndex=0\r\n"
+        return Response(body, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="SpaCast Music and Video.url"'})
+    if platform == "mac":
+        body = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>URL</key>'
+                f'<string>{url}</string></dict></plist>\n')
+        return Response(body, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="SpaCast Music and Video.webloc"'})
+    if platform == "ios":
+        icon = base64.b64encode((STATIC / "icons" / "icon-180.png").read_bytes()).decode()
+        uid = str(uuid.uuid5(uuid.NAMESPACE_URL, url)).upper()
+        body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>PayloadContent</key><array><dict>
+<key>FullScreen</key><true/><key>IsRemovable</key><true/>
+<key>Icon</key><data>{icon}</data>
+<key>Label</key><string>{name}</string>
+<key>URL</key><string>{url}</string>
+<key>PayloadType</key><string>com.apple.webClip.managed</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadIdentifier</key><string>spa.webclip.{uid}</string>
+<key>PayloadUUID</key><string>{uid}</string>
+<key>PayloadDisplayName</key><string>SpaCast Music and Video</string>
+</dict></array>
+<key>PayloadDisplayName</key><string>SpaCast Music and Video app icon</string>
+<key>PayloadDescription</key><string>Adds a home screen icon that opens {url}</string>
+<key>PayloadIdentifier</key><string>spa.profile.{uid}</string>
+<key>PayloadType</key><string>Configuration</string>
+<key>PayloadUUID</key><string>{str(uuid.uuid5(uuid.NAMESPACE_DNS, url)).upper()}</string>
+<key>PayloadVersion</key><integer>1</integer>
+<key>PayloadRemovalDisallowed</key><false/>
+</dict></plist>
+"""
+        return Response(body, media_type="application/x-apple-aspen-config",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.mobileconfig"'})
+    bad("Unknown platform", 404)
+
+
+# ---------------- backup / restore of settings (not media) ----------------
+@app.get("/api/backup")
+def backup():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in (config.SETTINGS_FILE, config.SIGNAGE_FILE, config.STREAMS_FILE):
+            if p.exists():
+                z.write(p, p.name)
+        pl_dir = config.DATA_DIR / "playlists"
+        if pl_dir.exists():
+            for p in pl_dir.glob("*.m3u"):
+                z.write(p, f"playlists/{p.name}")
+    buf.seek(0)
+    name = f"spa-backup-{dt.date.today()}.zip"
+    return StreamingResponse(buf, media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/api/restore")
+async def restore(file: UploadFile = File(...)):
+    data = await file.read()
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        bad("That isn't a backup zip")
+    allowed = {"settings.json", "signage.json", "streams.json"}
+    restored = []
+    for n in z.namelist():
+        if n in allowed:
+            json.loads(z.read(n))  # validate
+            (config.DATA_DIR / n).write_bytes(z.read(n))
+            restored.append(n)
+        elif n.startswith("playlists/") and n.endswith(".m3u") and "/" not in n[10:]:
+            (config.DATA_DIR / "playlists").mkdir(exist_ok=True)
+            (config.DATA_DIR / n).write_bytes(z.read(n))
+            restored.append(n)
+    return {"restored": restored}
+
+
+def main():
+    import uvicorn
+
+    uvicorn.run(app, host=os.environ.get("SPA_HOST", "0.0.0.0"), port=int(os.environ.get("SPA_PORT", "80")),
+                log_level="info")
+
+
+if __name__ == "__main__":
+    main()

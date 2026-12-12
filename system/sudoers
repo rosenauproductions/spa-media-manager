@@ -1,0 +1,2 @@
+# The web app may run only this one checked helper as root.
+@USER@ ALL=(root) NOPASSWD:SETENV: /usr/local/sbin/spa-admin

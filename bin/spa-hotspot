@@ -1,0 +1,108 @@
+#!/bin/bash
+# Fallback Wi-Fi hotspot so the admin page is always reachable, even at a new location.
+# It never touches the screen. Usage: spa-hotspot start|stop|check|join|status
+set -u
+. /etc/spa-media-manager.env
+CON=spa-hotspot
+IFACE=${SPA_WIFI_IFACE:-wlan0}
+SINCE=/run/spa-hotspot.since
+LOG() { echo "spa-hotspot: $*"; logger -t spa-hotspot "$*" 2>/dev/null || true; }
+
+setting() {  # setting hotspot.ssid
+  python3 - "$SPA_DATA/settings.json" "$1" <<'EOF'
+import json, sys
+defaults = {"enabled": True, "ssid": "SpaCast", "password": "spacast123"}
+try:
+    s = json.load(open(sys.argv[1])).get("hotspot", {})
+except Exception:
+    s = {}
+v = {**defaults, **s}.get(sys.argv[2].split(".")[1])
+print(str(v).lower() if isinstance(v, bool) else v)
+EOF
+}
+
+hotspot_active() { nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx "$CON"; }
+wifi_connected() {
+  nmcli -t -f NAME,TYPE,DEVICE connection show --active 2>/dev/null \
+    | grep ":802-11-wireless:$IFACE" | grep -vq "^$CON:"
+}
+wired_connected() {
+  nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q '^ethernet:connected'
+}
+has_saved_wifi() {
+  nmcli -t -f NAME,TYPE connection show 2>/dev/null | grep ':802-11-wireless$' | grep -vq "^$CON:"
+}
+
+start() {
+  local ssid pw
+  ssid=$(setting hotspot.ssid); pw=$(setting hotspot.password)
+  nmcli connection delete "$CON" >/dev/null 2>&1
+  nmcli connection add type wifi ifname "$IFACE" con-name "$CON" autoconnect no ssid "$ssid" \
+    802-11-wireless.mode ap 802-11-wireless.band bg \
+    ipv4.method shared ipv4.addresses 10.42.0.1/24 ipv6.method ignore \
+    wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$pw" >/dev/null || return 1
+  if nmcli connection up "$CON" >/dev/null; then
+    date +%s > "$SINCE"
+    LOG "hotspot '$ssid' is up: join it and open http://10.42.0.1"
+  else
+    LOG "could not start hotspot"; return 1
+  fi
+}
+
+stop() {
+  nmcli connection down "$CON" >/dev/null 2>&1
+  rm -f "$SINCE"
+  LOG "hotspot stopped"
+}
+
+clients() { iw dev "$IFACE" station dump 2>/dev/null | grep -c '^Station' || true; }
+
+check() {
+  [ "$(setting hotspot.enabled)" = "true" ] || { hotspot_active && stop; exit 0; }
+  if hotspot_active; then
+    # Hotspot up. If nobody is using it for 10 min, retry known Wi-Fi networks.
+    local since now
+    since=$(cat "$SINCE" 2>/dev/null || echo 0); now=$(date +%s)
+    if [ "$(clients)" -eq 0 ] && [ $((now - since)) -gt 600 ] && has_saved_wifi; then
+      LOG "no one on the hotspot; trying saved Wi-Fi"
+      stop
+      nmcli device wifi rescan >/dev/null 2>&1
+      for _ in $(seq 1 45); do wifi_connected && { LOG "joined saved Wi-Fi"; exit 0; }; sleep 1; done
+      start
+    fi
+    exit 0
+  fi
+  wifi_connected && exit 0
+  wired_connected && exit 0
+  LOG "no network: starting hotspot"
+  start
+}
+
+join() {  # SSID in $1, password in $WIFI_PSK (env, so it isn't on a command line)
+  local ssid=$1
+  hotspot_active && stop
+  sleep 2
+  nmcli device wifi rescan >/dev/null 2>&1; sleep 4
+  if [ -n "${WIFI_PSK:-}" ]; then
+    nmcli device wifi connect "$ssid" password "$WIFI_PSK" ifname "$IFACE"
+  else
+    nmcli device wifi connect "$ssid" ifname "$IFACE"
+  fi
+  local rc=$?
+  if [ $rc -ne 0 ]; then
+    LOG "could not join '$ssid'; bringing the hotspot back"
+    start
+  else
+    LOG "joined '$ssid'"
+  fi
+  return $rc
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  check) check ;;
+  join) shift; join "$1" ;;
+  status) hotspot_active && echo active || echo inactive ;;
+  *) echo "usage: $0 start|stop|check|join SSID|status"; exit 2 ;;
+esac

@@ -1,0 +1,20 @@
+[Unit]
+Description=SpaCast screen player (HDMI, video sound off)
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=@USER@
+SupplementaryGroups=video render input tty
+EnvironmentFile=/etc/spa-media-manager.env
+WorkingDirectory=@APP@
+ExecStart=@APP@/.venv/bin/python -m spa.player
+Restart=always
+RestartSec=3
+TTYPath=/dev/tty1
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

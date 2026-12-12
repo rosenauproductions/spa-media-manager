@@ -1,0 +1,7 @@
+[Unit]
+Description=Spa fallback Wi-Fi hotspot check
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/spa-hotspot check

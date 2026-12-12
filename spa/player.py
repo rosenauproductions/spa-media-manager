@@ -1,0 +1,312 @@
+"""Signage player: drives one long-running mpv on the HDMI screen, always with audio OFF.
+
+Run with: python -m spa.player
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import queue
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+from . import config, library, sysinfo
+
+log = logging.getLogger("spa.player")
+MAX_VIDEO_SECONDS = 6 * 3600
+
+
+class Mpv:
+    """Minimal JSON IPC client for mpv."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.sock: socket.socket | None = None
+        self.events: queue.Queue = queue.Queue()
+        self.replies: dict[int, queue.Queue] = {}
+        self.req = 0
+        self.lock = threading.Lock()
+
+    def connect(self, timeout: float = 15) -> None:
+        deadline = time.time() + timeout
+        while True:
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(self.path)
+                self.sock = s
+                break
+            except OSError:
+                if time.time() > deadline:
+                    raise
+                time.sleep(0.2)
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self) -> None:
+        buf = b""
+        while True:
+            try:
+                chunk = self.sock.recv(65536)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                self.events.put({"event": "__closed__"})
+                return
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                rid = msg.get("request_id")
+                if rid in self.replies:
+                    self.replies.pop(rid).put(msg)
+                elif "event" in msg:
+                    self.events.put(msg)
+
+    def command(self, *args, timeout: float = 5):
+        with self.lock:
+            self.req += 1
+            rid = self.req
+            q: queue.Queue = queue.Queue()
+            self.replies[rid] = q
+            self.sock.sendall(json.dumps({"command": list(args), "request_id": rid}).encode() + b"\n")
+        try:
+            return q.get(timeout=timeout)
+        except queue.Empty:
+            self.replies.pop(rid, None)
+            return {"error": "timeout"}
+
+    def drain(self) -> None:
+        while not self.events.empty():
+            self.events.get_nowait()
+
+    def wait_event(self, names: set[str], timeout: float):
+        deadline = time.time() + timeout
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                return None
+            try:
+                ev = self.events.get(timeout=min(left, 1))
+            except queue.Empty:
+                continue
+            if ev.get("event") == "__closed__":
+                raise ConnectionError("mpv exited")
+            if ev.get("event") in names:
+                return ev
+
+
+def mpv_args(settings: dict) -> list[str]:
+    s = settings["signage"]
+    args = [
+        shutil.which("mpv") or "mpv",
+        "--idle=yes",
+        f"--input-ipc-server={config.MPV_SOCKET}",
+        "--fullscreen",
+        # Videos never make sound: music owns the speakers.
+        "--no-audio",
+        "--ao=null",
+        "--no-osc",
+        "--no-input-default-bindings",
+        "--input-vo-keyboard=no",
+        "--osd-level=1",
+        "--osd-font-size=40",
+        "--no-terminal",
+        "--keep-open=no",
+        "--image-display-duration=10",
+        "--force-window=yes",
+        "--cursor-autohide=always",
+        f"--hwdec={s.get('hwdec') or 'auto-safe'}",
+    ]
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        # Pi OS Lite: draw straight to the HDMI screen with no desktop.
+        args += ["--vo=gpu", "--gpu-context=drm"]
+    args += list(s.get("mpv_extra_args") or [])
+    if os.environ.get("SPA_MPV_ARGS"):
+        args += os.environ["SPA_MPV_ARGS"].split()
+    return args
+
+
+def write_state(**state) -> None:
+    state["updated"] = dt.datetime.now().isoformat(timespec="seconds")
+    try:
+        config.write_json(config.SIGNAGE_STATE, state)
+    except OSError:
+        pass
+
+
+class Player:
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.mpv: Mpv | None = None
+        self.stopping = False
+        self.last_ips: list[str] | None = None
+        self.last_ip_check = 0.0
+
+    def announce(self) -> None:
+        """Briefly show how to reach the admin page at boot and whenever the network changes.
+        It's a small overlay for 15 s; playback is never interrupted."""
+        if time.time() - self.last_ip_check < 30:
+            return
+        self.last_ip_check = time.time()
+        ips = sysinfo.ip_addresses()
+        if ips == self.last_ips:
+            return
+        self.last_ips = ips
+        hs = sysinfo.hotspot_status()
+        if hs.get("active"):
+            ssid = config.load_settings()["hotspot"]["ssid"]
+            text = f"Admin: join Wi-Fi '{ssid}', then open http://10.42.0.1"
+        elif ips:
+            text = f"Admin: http://{socket.gethostname()}.local  or  http://{ips[0]}"
+        else:
+            text = "No network yet. The SpaCast hotspot starts in about 2 minutes."
+        try:
+            self.mpv.command("show-text", text, 15000)
+        except Exception:
+            pass
+
+    # --- process management ---
+    def start_mpv(self) -> None:
+        settings = config.load_settings()
+        if config.MPV_SOCKET.exists():
+            config.MPV_SOCKET.unlink()
+        args = mpv_args(settings)
+        log.info("starting %s", " ".join(args))
+        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL)
+        self.mpv = Mpv(str(config.MPV_SOCKET))
+        self.mpv.connect()
+
+    def ensure_mpv(self) -> None:
+        if self.proc is None or self.proc.poll() is not None:
+            self.start_mpv()
+
+    def shutdown(self, *_):
+        self.stopping = True
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+        sys.exit(0)
+
+    # --- playback ---
+    def show_message(self, text: str, seconds: int = 6) -> None:
+        self.mpv.command("show-text", text, seconds * 1000)
+
+    def idle_screen(self, label: str) -> None:
+        self.mpv.command("stop")
+        ips = ", ".join(sysinfo.ip_addresses()) or "no network"
+        if label == "Screen blanked":
+            self.mpv.command("show-text", "", 1)
+        else:
+            self.show_message(
+                f"SpaCast Music and Video\nNothing to show ({label}).\nOpen http://{ips.split(', ')[0]} to add videos.", 6
+            )
+        write_state(state="idle", label=label, asset=None)
+
+    def play_item(self, item: dict, plan_sig: str, single: bool) -> str:
+        """Play one asset. Returns 'done', 'changed' (schedule changed) or 'error'."""
+        path = library.asset_path(item)
+        if not path.exists():
+            log.warning("missing file %s", path)
+            return "error"
+        is_image = item["kind"] == "image"
+        settings = config.load_settings()
+        seconds = float(item.get("duration") or settings["signage"]["image_seconds"]) if is_image else 0
+        m = self.mpv
+        m.command("set_property", "loop-file", "inf" if (single and not is_image) else "no")
+        if is_image:
+            m.command("set_property", "image-display-duration", "inf" if single else seconds)
+        elif item.get("duration"):
+            seconds = float(item["duration"])  # optional cap on how long a video plays
+        m.drain()
+        m.command("loadfile", str(path), "replace")
+        if not m.wait_event({"start-file"}, 10):
+            return "error"
+        write_state(state="playing", asset=item["id"], name=item["name"], kind=item["kind"])
+        limit = seconds if seconds else MAX_VIDEO_SECONDS
+        started = time.time()
+        while True:
+            self.announce()
+            ev = m.wait_event({"end-file"}, 1)
+            if ev:
+                return "error" if ev.get("reason") == "error" else "done"
+            if self.plan_signature() != plan_sig:
+                return "changed"
+            # Images end on their own; the extra 15 s is only a safety net.
+            if not single and time.time() - started > limit + (15 if is_image else 0):
+                return "done"
+
+    def plan(self) -> dict:
+        return library.resolve(library.load())
+
+    def plan_signature(self) -> str:
+        p = self.plan()
+        return json.dumps(
+            [p["source"], p.get("playlist_id"), sorted(a["id"] + str(a.get("duration")) for a in p["items"])],
+        )
+
+    def run(self) -> None:
+        config.ensure_dirs()
+        signal.signal(signal.SIGTERM, self.shutdown)
+        signal.signal(signal.SIGINT, self.shutdown)
+        failures: dict[str, int] = {}
+        while not self.stopping:
+            try:
+                self.ensure_mpv()
+                plan = self.plan()
+                sig = self.plan_signature()
+                items = [i for i in plan["items"] if failures.get(i["id"], 0) < 3]
+                if not items:
+                    self.idle_screen(plan["label"])
+                    for _ in range(10):
+                        time.sleep(1)
+                        self.announce()
+                        if self.plan_signature() != sig:
+                            break
+                    continue
+                single = len(items) == 1
+                for item in items:
+                    result = self.play_item(item, sig, single)
+                    if result == "error":
+                        failures[item["id"]] = failures.get(item["id"], 0) + 1
+                        time.sleep(0.5)
+                    else:
+                        failures.pop(item["id"], None)
+                    if result == "changed":
+                        failures.clear()
+                        break
+            except (ConnectionError, OSError) as e:
+                log.error("player problem: %s; restarting mpv", e)
+                if self.proc and self.proc.poll() is None:
+                    self.proc.kill()
+                self.proc = None
+                time.sleep(2)
+
+
+def skip() -> bool:
+    """Ask the running player to move to the next item (used by the web app)."""
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(2)
+        s.connect(str(config.MPV_SOCKET))
+        s.sendall(b'{"command":["playlist-next","force"]}\n{"command":["stop"]}\n')
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    Player().run()
+
+
+if __name__ == "__main__":
+    main()

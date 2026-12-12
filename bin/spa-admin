@@ -1,0 +1,82 @@
+#!/bin/bash
+# Root-only actions the web app may request through sudo. Every argument is validated here.
+# Installed to /usr/local/sbin/spa-admin (root-owned) by install.sh.
+set -u
+. /etc/spa-media-manager.env
+die() { echo "$*" >&2; exit 1; }
+later() { systemd-run --quiet --on-active="${2:-2}" --timer-property=AccuracySec=1s $1; }
+
+cmd=${1:-}; shift || true
+case "$cmd" in
+  update)
+    systemctl start --no-block spa-update.service
+    echo "Update started. The page will reload when it's done." ;;
+  reboot)   later "systemctl reboot"; echo "Rebooting…" ;;
+  shutdown) later "systemctl poweroff"; echo "Shutting down…" ;;
+  restart-player) systemctl restart spa-player.service; echo "Screen player restarted" ;;
+  set-time)
+    [[ ${1:-} =~ ^[0-9]{10}$ ]] || die "bad time"
+    date -s "@$1" >/dev/null && { command -v fake-hwclock >/dev/null && fake-hwclock save force; }
+    hwclock -w 2>/dev/null || true
+    echo "Clock set to $(date)" ;;
+  audio-card)
+    [[ ${1:-} =~ ^[A-Za-z0-9_-]{1,32}$ ]] || die "bad card name"
+    sed "s/@CARD@/$1/g" "$SPA_APP/system/asound.conf" > /etc/asound.conf
+    amixer -q -c "$1" sset PCM 100% unmute 2>/dev/null || amixer -q -c "$1" sset Master 100% unmute 2>/dev/null || true
+    systemctl restart mpd.service
+    systemctl is-enabled --quiet raspotify 2>/dev/null && systemctl restart raspotify
+    echo "Music now plays through $1" ;;
+  spotify)
+    case ${1:-} in
+      on)  systemctl enable --now raspotify >/dev/null 2>&1 || die "Spotify (raspotify) is not installed"; echo "Spotify Connect on" ;;
+      off) systemctl disable --now raspotify >/dev/null 2>&1; echo "Spotify Connect off" ;;
+      *) die "on or off" ;;
+    esac ;;
+  spotify-name)
+    [[ ${1:-} =~ ^[A-Za-z0-9\ _.-]{1,30}$ ]] || die "Use letters, numbers, spaces, . _ - (max 30)"
+    [ -f /etc/raspotify/conf ] || die "Spotify (raspotify) is not installed"
+    sed -i '/^#\?LIBRESPOT_NAME=/d' /etc/raspotify/conf
+    echo "LIBRESPOT_NAME=\"$1\"" >> /etc/raspotify/conf
+    systemctl is-active --quiet raspotify && systemctl restart raspotify
+    echo "Spotify speaker name is now $1" ;;
+  hotspot)
+    case ${1:-} in
+      start) /usr/local/sbin/spa-hotspot start ;;
+      stop)  /usr/local/sbin/spa-hotspot stop ;;
+      *) die "start or stop" ;;
+    esac ;;
+  wifi-scan)
+    nmcli device wifi rescan >/dev/null 2>&1; sleep 3
+    nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list ;;
+  wifi-saved)
+    nmcli -t -f NAME,TYPE connection show | grep ':802-11-wireless$' | grep -v '^spa-hotspot:' | cut -d: -f1 ;;
+  wifi-join)
+    ssid=${1:-}
+    [ -n "$ssid" ] && [ ${#ssid} -le 32 ] || die "bad network name"
+    # Run detached: joining drops the hotspot, which may be how the phone is connected.
+    systemd-run --quiet --unit="spa-wifi-join-$(date +%s)" --on-active=3 \
+      --setenv=WIFI_PSK="${WIFI_PSK:-}" /usr/local/sbin/spa-hotspot join "$ssid"
+    echo "Joining '$ssid' in a few seconds" ;;
+  wifi-forget)
+    [ -n "${1:-}" ] && [ "$1" != spa-hotspot ] || die "bad network"
+    nmcli connection delete "$1" >/dev/null && echo "Forgot $1" ;;
+  remote-token)
+    # Named Cloudflare Tunnel: fixed web address. Token comes in $SPA_TOKEN (not on a command line).
+    [[ ${SPA_TOKEN:-} =~ ^[A-Za-z0-9_=.-]{50,}$ ]] || die "That doesn't look like a Cloudflare tunnel token"
+    command -v cloudflared >/dev/null || die "cloudflared is not installed (run update)"
+    umask 077; printf 'TUNNEL_TOKEN=%s\n' "$SPA_TOKEN" > /etc/spa-media-manager/remote.env
+    systemctl disable --now spa-remote-quick.service >/dev/null 2>&1
+    systemctl enable --now spa-remote.service >/dev/null 2>&1 && systemctl restart spa-remote.service
+    echo "Remote access on (Cloudflare tunnel)" ;;
+  remote-quick)
+    # Quick tunnel: no Cloudflare account; random *.trycloudflare.com address that changes on restart.
+    command -v cloudflared >/dev/null || die "cloudflared is not installed (run update)"
+    systemctl disable --now spa-remote.service >/dev/null 2>&1
+    systemctl enable --now spa-remote-quick.service >/dev/null 2>&1 && systemctl restart spa-remote-quick.service
+    echo "Quick remote link starting" ;;
+  remote-off)
+    systemctl disable --now spa-remote.service spa-remote-quick.service >/dev/null 2>&1
+    echo "Remote access off" ;;
+  *)
+    die "unknown command" ;;
+esac

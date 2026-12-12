@@ -1,0 +1,827 @@
+/* SpaCast Music and Video – web app (no build step, no inline handlers: CSP friendly). */
+"use strict";
+
+// ---------- tiny helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "style") el.setAttribute("style", v);
+    else if (k === "html") el.innerHTML = v;
+    else if (k in el && typeof v !== "string") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const btn = (label, onclick, cls = "") => h("button", { class: "btn " + cls, onclick }, label);
+const fmtTime = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60);
+  return s >= 3600 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${m}:${String(s % 60).padStart(2, "0")}`; };
+const fmtSize = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round((b || 0) / 1e3) + " KB";
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function toast(msg, err = false) {
+  const t = $("#toast"); t.textContent = msg; t.className = "show" + (err ? " err" : "");
+  clearTimeout(t._t); t._t = setTimeout(() => (t.className = ""), 3500);
+}
+
+async function api(path, opts = {}) {
+  const o = { method: opts.method || (opts.body !== undefined ? "POST" : "GET"), headers: { "X-Spa": "1" } };
+  if (opts.body instanceof FormData) o.body = opts.body;
+  else if (opts.body !== undefined) { o.body = JSON.stringify(opts.body); o.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, o);
+  if (r.status === 401) { state.me = null; showLogin(); throw new Error("Please log in"); }
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.detail) || r.statusText);
+  return data;
+}
+async function act(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
+  catch (e) { toast(e.message, true); throw e; }
+}
+function upload(path, files, field, onProgress) {
+  return new Promise((resolve, reject) => {
+    const fd = new FormData(); for (const f of files) fd.append(field, f);
+    const x = new XMLHttpRequest(); x.open("POST", path); x.setRequestHeader("X-Spa", "1");
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress && onProgress(e.loaded / e.total);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (_) {}
+      x.status < 300 ? resolve(d) : reject(new Error(d.detail || x.statusText)); };
+    x.onerror = () => reject(new Error("Upload failed")); x.send(fd);
+  });
+}
+function modal(build) {
+  const m = $("#modal"), s = $("#sheet"); s.innerHTML = "";
+  const close = () => { m.hidden = true; s.innerHTML = ""; };
+  s.append(...[].concat(build(close))); m.hidden = false;
+  m.onclick = (e) => { if (e.target === m) close(); };
+  return close;
+}
+function confirmBox(text, yesLabel = "Delete") {
+  return new Promise((res) => modal((close) => [h("p", {}, text),
+    h("div", { class: "row end" }, btn("Cancel", () => { close(); res(false); }),
+      btn(yesLabel, () => { close(); res(true); }, "primary"))]));
+}
+function field(label, input) { return h("label", { class: "field" }, h("span", {}, label), input); }
+function dropZone(text, accept, onFiles) {
+  const input = h("input", { type: "file", multiple: true, accept, style: "display:none",
+    onchange: () => { onFiles([...input.files]); input.value = ""; } });
+  const z = h("div", { class: "drop", onclick: () => input.click() }, text, input);
+  z.addEventListener("dragover", (e) => { e.preventDefault(); z.classList.add("over"); });
+  z.addEventListener("dragleave", () => z.classList.remove("over"));
+  z.addEventListener("drop", (e) => { e.preventDefault(); z.classList.remove("over"); onFiles([...e.dataTransfer.files]); });
+  return z;
+}
+function progressBar() { const inner = h("div"); const el = h("div", { class: "progress" }, inner);
+  el.set = (f) => (inner.style.width = Math.round(f * 100) + "%"); return el; }
+
+// ---------- state & routing ----------
+const state = { me: null, tab: "music", status: null, timer: null };
+const TABS = [
+  { id: "music", icon: "♫", label: "Music" },
+  { id: "library", icon: "≣", label: "Library" },
+  { id: "playlists", icon: "☰", label: "Playlists" },
+  { id: "radio", icon: "📻", label: "Radio" },
+  { id: "screen", icon: "▣", label: "Screen" },
+  { id: "speakers", icon: "🔊", label: "Speakers" },
+  { id: "admin", icon: "⚙", label: "Admin", admin: true },
+];
+const isAdmin = () => state.me && state.me.user && state.me.user.role === "admin";
+
+function renderNav() {
+  const nav = $("#tabs"); nav.innerHTML = "";
+  for (const t of TABS) {
+    if (t.admin && !isAdmin()) continue;
+    nav.append(h("button", { class: state.tab === t.id ? "on" : "", onclick: () => go(t.id) },
+      h("span", { class: "ic" }, t.icon), h("span", {}, t.label)));
+  }
+  const u = state.me && state.me.user;
+  $("#who").innerHTML = "";
+  if (u && !["local", "setup"].includes(u.username)) {
+    $("#who").append(h("span", {}, `${u.username} (${u.role})`),
+      btn("Log out", async () => { await api("/api/logout", { body: {} }); location.reload(); }, "sm"));
+  }
+}
+function go(tab) {
+  state.tab = tab; location.hash = tab; renderNav();
+  const t = TABS.find((x) => x.id === tab) || TABS[0];
+  $("#title").textContent = t.label;
+  $("#view").innerHTML = "";
+  (VIEWS[tab] || VIEWS.music)($("#view"));
+}
+
+// ---------- login / first-run setup ----------
+function showLogin() {
+  $("#nav").style.display = "none"; $("#mini").innerHTML = "";
+  const setup = state.me && state.me.needs_setup;
+  const user = h("input", { type: "text", autocomplete: "username", autocapitalize: "none" });
+  const pw = h("input", { type: "password", autocomplete: setup ? "new-password" : "current-password" });
+  const submit = async (e) => {
+    e.preventDefault();
+    await act(() => api(setup ? "/api/setup" : "/api/login", { body: { username: user.value, password: pw.value } }));
+    location.reload();
+  };
+  $("#title").textContent = ""; $("#who").innerHTML = "";
+  const v = $("#view"); v.innerHTML = "";
+  v.append(h("form", { class: "card login", onsubmit: submit },
+    h("div", { class: "brand" }, h("img", { src: "/static/icons/icon-192.png", alt: "" }), h("span", {}, "SpaCast")),
+    h("p", { class: "muted" }, setup ? "Welcome! Create the admin account for this SpaCast." : "Music and Video. Please log in."),
+    field("User name", user), field(setup ? "Password (at least 8 characters)" : "Password", pw),
+    h("div", { class: "row end" }, h("button", { class: "btn primary", type: "submit" }, setup ? "Create admin" : "Log in"))));
+  user.focus();
+}
+
+// ---------- mini player (always visible) ----------
+async function pollStatus() {
+  try { state.status = await api("/api/music/status"); } catch (_) { state.status = null; }
+  renderMini();
+  if (state.tab === "music" && VIEWS.music.update) VIEWS.music.update();
+}
+function songLabel(s) { if (!s || !s.song) return "Nothing playing";
+  const so = s.song; return so.artist ? `${so.title} — ${so.artist}` : so.title || so.name || so.file; }
+function renderMini() {
+  const m = $("#mini"); m.innerHTML = "";
+  if (!state.status || state.tab === "music") return;
+  const s = state.status;
+  m.append(h("div", { class: "t", onclick: () => go("music"), style: "cursor:pointer" }, songLabel(s)),
+    btn("⏮", () => control("previous"), "icon"),
+    btn(s.state === "play" ? "⏸" : "▶", () => control("toggle"), "icon primary"),
+    btn("⏭", () => control("next"), "icon"));
+}
+async function control(action) { await act(() => api("/api/music/control", { body: { action } })); pollStatus(); }
+
+// ---------- views ----------
+const VIEWS = {};
+
+VIEWS.music = (v) => {
+  const title = h("b"), sub = h("div", { class: "muted" }), time = h("span", { class: "small muted" });
+  const seek = h("input", { type: "range", min: 0, max: 100, value: 0 });
+  const vol = h("input", { type: "range", min: 0, max: 100, value: 50 });
+  const playBtn = btn("▶", () => control("toggle"), "big");
+  const rnd = h("input", { type: "checkbox", onchange: () => api("/api/music/mode", { body: { random: rnd.checked } }) });
+  const rep = h("input", { type: "checkbox", onchange: () => api("/api/music/mode", { body: { repeat: rep.checked } }) });
+  let dragging = false;
+  seek.addEventListener("input", () => (dragging = true));
+  seek.addEventListener("change", async () => { dragging = false;
+    await api("/api/music/seek", { body: { seconds: (seek.value / 100) * (state.status.duration || 0) } }); });
+  vol.addEventListener("change", () => api("/api/music/volume", { body: { volume: +vol.value } }));
+  const queueList = h("ul", { class: "list" });
+  const noteEl = h("div", { class: "small warn" });
+
+  v.append(
+    h("div", { class: "card" },
+      h("div", { class: "now-card" }, h("div", { class: "art" }, "♫"), h("div", { class: "meta" }, title, sub, time)),
+      seek,
+      h("div", { class: "controls" }, btn("⏮", () => control("previous")), playBtn, btn("⏭", () => control("next")),
+        btn("⏹", () => control("stop"))),
+      h("div", { class: "row" }, h("span", {}, "🔈"), h("div", { class: "grow" }, vol), h("span", {}, "🔊")),
+      h("div", { class: "row small", style: "margin-top:8px" }, h("label", { class: "row" }, rnd, "Shuffle"),
+        h("label", { class: "row" }, rep, "Repeat"), noteEl)),
+    h("div", { class: "card" },
+      h("div", { class: "row" }, h("h2", { class: "grow" }, "Up next"),
+        btn("Save as playlist", async () => {
+          const name = prompt("Playlist name"); if (!name) return;
+          await act(() => api("/api/music/playlists", { body: { name, from_queue: true } }), "Saved");
+        }, "sm"),
+        btn("Clear", async () => { await act(() => api("/api/music/queue/clear", { body: {} })); loadQueue(); }, "sm danger")),
+      queueList));
+
+  async function loadQueue() {
+    const q = await api("/api/music/queue").catch(() => []);
+    queueList.innerHTML = "";
+    if (!q.length) queueList.append(h("li", { class: "muted" }, "The queue is empty. Add songs from the Library, Playlists or Radio."));
+    const cur = state.status && state.status.song ? state.status.song.pos : -1;
+    q.forEach((t, i) => queueList.append(h("li", { class: t.pos === cur ? "now" : "" },
+      h("div", { class: "t", style: "cursor:pointer", onclick: async () => { await api("/api/music/queue/play", { body: { pos: i } }); pollStatus(); } },
+        h("b", {}, t.title), h("div", { class: "small muted" }, t.stream ? "Web stream" : [t.artist, t.album].filter(Boolean).join(" · "))),
+      h("span", { class: "small muted" }, t.duration ? fmtTime(t.duration) : ""),
+      i > 0 ? btn("↑", async () => { await api("/api/music/queue/move", { body: { from: i, to: i - 1 } }); loadQueue(); }, "sm") : null,
+      btn("✕", async () => { await api("/api/music/queue/remove", { body: { pos: i } }); loadQueue(); }, "sm"))));
+  }
+  let lastSong = null;
+  VIEWS.music.update = () => {
+    const s = state.status; if (!s) { title.textContent = "Music player is starting…"; return; }
+    title.textContent = s.song ? s.song.title : "Nothing playing";
+    sub.textContent = s.song ? (s.song.stream ? (s.song.name || "Web stream") : [s.song.artist, s.song.album].filter(Boolean).join(" · ")) : "Pick something from the Library or Radio";
+    time.textContent = s.duration ? `${fmtTime(s.elapsed)} / ${fmtTime(s.duration)}` : s.elapsed ? fmtTime(s.elapsed) : "";
+    if (!dragging) seek.value = s.duration ? (s.elapsed / s.duration) * 100 : 0;
+    seek.disabled = !s.duration;
+    if (document.activeElement !== vol && s.volume >= 0) vol.value = s.volume;
+    playBtn.textContent = s.state === "play" ? "⏸" : "▶";
+    rnd.checked = s.random; rep.checked = s.repeat;
+    const outs = s.outputs.filter((o) => o.enabled).map((o) => o.name);
+    noteEl.textContent = outs.length ? "Playing on: " + outs.join(", ") : "";
+    const key = s.song ? s.song.file + s.song.pos : "";
+    if (key !== lastSong) { lastSong = key; loadQueue(); }
+  };
+  VIEWS.music.update(); loadQueue();
+};
+
+VIEWS.library = async (v) => {
+  let items = [], selected = new Set(), filter = "";
+  const listEl = h("ul", { class: "list" });
+  const search = h("input", { type: "search", placeholder: "Search songs, artists, albums…",
+    oninput: () => { filter = search.value.toLowerCase(); draw(); } });
+  const bar = progressBar(); bar.style.display = "none";
+  const selInfo = h("span", { class: "small muted" });
+  const ytUrl = h("input", { type: "url", placeholder: "Paste a YouTube link" });
+  const ytList = h("input", { type: "checkbox" });
+  const ytAdd = h("select", {}, h("option", { value: "" }, "Don't add to a playlist"));
+  const jobsEl = h("ul", { class: "list small" });
+
+  const selected_uris = () => [...selected];
+  v.append(
+    h("div", { class: "card" }, h("h2", {}, "Add music"),
+      dropZone("Tap to choose music files, or drop them here (mp3, m4a, flac, ogg, wav…)", "audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav",
+        async (files) => {
+          bar.style.display = "";
+          await act(() => upload("/api/music/upload", files, "files", bar.set), `Uploaded ${files.length} file(s)`).catch(() => {});
+          bar.style.display = "none"; setTimeout(load, 1500);
+        }), bar,
+      h("h3", {}, "YouTube audio"),
+      h("div", { class: "row" }, h("div", { class: "grow" }, ytUrl),
+        btn("Save to library", async () => {
+          await act(() => api("/api/youtube", { body: { url: ytUrl.value, playlist: ytList.checked, add_to: ytAdd.value } }), "Downloading…");
+          ytUrl.value = ""; loadJobs();
+        }, "primary"),
+        btn("Play now", async () => { await act(() => api("/api/youtube/play", { body: { url: ytUrl.value } }), "Playing"); pollStatus(); })),
+      h("div", { class: "row small", style: "margin-top:6px" }, h("label", { class: "row" }, ytList, "Whole playlist"), ytAdd),
+      jobsEl),
+    h("div", { class: "card" },
+      h("div", { class: "row" }, h("div", { class: "grow" }, search), btn("Rescan", async () => {
+        await act(() => api("/api/music/rescan", { body: {} }), "Rescanning…"); setTimeout(load, 2000); }, "sm")),
+      h("div", { class: "row", style: "margin:10px 0" }, selInfo,
+        btn("Play", () => withSel((u) => api("/api/music/queue/add", { body: { uris: u, play_now: true } }), "Playing"), "sm primary"),
+        btn("Add to queue", () => withSel((u) => api("/api/music/queue/add", { body: { uris: u } }), "Added"), "sm"),
+        btn("Add to playlist", () => withSel(pickPlaylist), "sm"),
+        btn("Select all", () => { shown().forEach((t) => selected.add(t.file)); draw(); }, "sm"),
+        btn("Delete", () => withSel(async (u) => {
+          if (await confirmBox(`Delete ${u.length} file(s) from the Pi? This can't be undone.`)) {
+            await act(() => api("/api/music/delete", { body: { files: u } }), "Deleted"); selected.clear(); setTimeout(load, 1500);
+          } }), "sm danger")),
+      listEl));
+
+  async function withSel(fn, msg) {
+    const u = selected_uris(); if (!u.length) return toast("Select some songs first", true);
+    await act(() => fn(u), msg); pollStatus();
+  }
+  async function pickPlaylist(uris) {
+    const pls = await api("/api/music/playlists");
+    const sel = h("select", {}, ...pls.map((p) => h("option", { value: p.name }, p.name)), h("option", { value: "__new" }, "+ New playlist…"));
+    modal((close) => [h("h2", {}, "Add to playlist"), sel, h("div", { class: "row end", style: "margin-top:12px" },
+      btn("Cancel", close), btn("Add", async () => {
+        let name = sel.value;
+        if (name === "__new") { name = prompt("New playlist name"); if (!name) return;
+          await act(() => api("/api/music/playlists", { body: { name, uris } }), "Playlist created"); }
+        else await act(() => api(`/api/music/playlists/${encodeURIComponent(name)}/add`, { body: { uris } }), "Added");
+        close();
+      }, "primary"))]);
+  }
+  const shown = () => items.filter((t) => !filter || `${t.title} ${t.artist} ${t.album} ${t.file}`.toLowerCase().includes(filter));
+  function draw() {
+    listEl.innerHTML = "";
+    const s = shown();
+    selInfo.textContent = selected.size ? `${selected.size} selected` : `${s.length} songs`;
+    if (!s.length) listEl.append(h("li", { class: "muted" }, items.length ? "No matches" : "No music yet. Upload some above."));
+    for (const t of s.slice(0, 500)) {
+      const cb = h("input", { type: "checkbox", checked: selected.has(t.file),
+        onchange: () => { cb.checked ? selected.add(t.file) : selected.delete(t.file); draw(); } });
+      listEl.append(h("li", {}, cb,
+        h("div", { class: "t", style: "cursor:pointer", onclick: async () => {
+          await act(() => api("/api/music/queue/add", { body: { uris: [t.file], play_now: true } }), "Playing"); pollStatus(); } },
+          h("b", {}, t.title), h("div", { class: "small muted" }, [t.artist, t.album, t.file.split("/")[0]].filter(Boolean).join(" · "))),
+        h("span", { class: "small muted" }, fmtTime(t.duration)),
+        h("a", { class: "btn sm", href: "/api/music/download?file=" + encodeURIComponent(t.file), download: "" }, "⬇")));
+    }
+    if (s.length > 500) listEl.append(h("li", { class: "muted small" }, `Showing 500 of ${s.length}. Use search to narrow down.`));
+  }
+  async function loadJobs() {
+    const jobs = await api("/api/youtube/jobs").catch(() => []);
+    jobsEl.innerHTML = "";
+    jobs.slice(0, 5).forEach((j) => jobsEl.append(h("li", {}, h("span", { class: j.status === "error" ? "bad" : j.status === "done" ? "ok" : "" },
+      j.status === "running" ? "⏳" : j.status === "done" ? "✓" : "⚠"), h("div", { class: "t" }, h("div", {}, j.message), h("div", { class: "muted" }, j.url)))));
+    if (jobs.some((j) => j.status === "running") && state.tab === "library") setTimeout(() => { loadJobs(); load(); }, 3000);
+  }
+  async function load() { items = await api("/api/music/library").catch(() => []); draw(); }
+  api("/api/music/playlists").then((pls) => pls.forEach((p) => ytAdd.append(h("option", { value: p.name }, "Add to: " + p.name)))).catch(() => {});
+  load(); loadJobs();
+};
+
+VIEWS.playlists = async (v, open) => {
+  v.innerHTML = "";
+  if (open) {
+    const tracks = await api(`/api/music/playlists/${encodeURIComponent(open)}`).catch(() => []);
+    const list = h("ul", { class: "list" });
+    tracks.forEach((t) => list.append(h("li", {}, h("div", { class: "t" }, h("b", {}, t.title),
+      h("div", { class: "small muted" }, t.stream ? "Web stream" : t.artist)),
+      btn("✕", async () => { await api(`/api/music/playlists/${encodeURIComponent(open)}/remove`, { body: { pos: t.pos } }); VIEWS.playlists(v, open); }, "sm"))));
+    if (!tracks.length) list.append(h("li", { class: "muted" }, "Empty. Add songs from the Library."));
+    v.append(h("div", { class: "card" },
+      h("div", { class: "row" }, btn("← All playlists", () => VIEWS.playlists(v), "sm"), h("h2", { class: "grow", style: "margin:0" }, open)),
+      h("div", { class: "row", style: "margin:12px 0" },
+        btn("▶ Play", async () => { await act(() => api(`/api/music/playlists/${encodeURIComponent(open)}/play`, { body: {} }), "Playing"); pollStatus(); }, "primary"),
+        btn("⤮ Shuffle", async () => { await act(() => api(`/api/music/playlists/${encodeURIComponent(open)}/play`, { body: { shuffle: true } }), "Playing"); pollStatus(); }),
+        btn("Add to queue", () => act(() => api(`/api/music/playlists/${encodeURIComponent(open)}/queue`, { body: {} }), "Added")),
+        btn("Rename", async () => { const n = prompt("New name", open); if (!n) return;
+          await act(() => api(`/api/music/playlists/${encodeURIComponent(open)}/rename`, { body: { name: n } })); VIEWS.playlists(v, n); }),
+        btn("Delete", async () => { if (await confirmBox(`Delete playlist "${open}"? Songs stay in the library.`)) {
+          await act(() => api(`/api/music/playlists/${encodeURIComponent(open)}`, { method: "DELETE" }), "Deleted"); VIEWS.playlists(v); } }, "danger")),
+      list));
+    return;
+  }
+  const pls = await api("/api/music/playlists").catch(() => []);
+  const list = h("ul", { class: "list" });
+  pls.forEach((p) => list.append(h("li", {}, h("div", { class: "t", style: "cursor:pointer", onclick: () => VIEWS.playlists(v, p.name) },
+    h("b", {}, p.name), h("div", { class: "small muted" }, `${p.count} item(s)`)),
+    btn("▶", async () => { await act(() => api(`/api/music/playlists/${encodeURIComponent(p.name)}/play`, { body: {} }), "Playing"); pollStatus(); }, "sm primary"))));
+  if (!pls.length) list.append(h("li", { class: "muted" }, "No playlists yet."));
+  v.append(h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Music playlists"),
+    btn("+ New", async () => { const n = prompt("Playlist name"); if (!n) return;
+      await act(() => api("/api/music/playlists", { body: { name: n } }), "Created"); VIEWS.playlists(v); }, "sm primary")), list));
+};
+
+VIEWS.radio = async (v) => {
+  const streams = await api("/api/streams").catch(() => []);
+  const name = h("input", { type: "text", placeholder: "Name (e.g. Spa Radio)" });
+  const url = h("input", { type: "url", placeholder: "https://… stream link" });
+  const list = h("ul", { class: "list" });
+  streams.forEach((s) => list.append(h("li", {},
+    h("div", { class: "t", style: "cursor:pointer", onclick: async () => { await act(() => api(`/api/streams/${s.id}/play`, { body: {} }), "Playing"); pollStatus(); } },
+      h("b", {}, s.name), h("div", { class: "small muted" }, s.url)),
+    btn("+ Playlist", async () => {
+      const pls = await api("/api/music/playlists"); const n = prompt("Add to which playlist?\n" + pls.map((p) => p.name).join("\n"));
+      if (n) await act(() => api(`/api/music/playlists/${encodeURIComponent(n)}/add`, { body: { uris: [s.url] } }), "Added");
+    }, "sm"),
+    btn("✕", async () => { if (await confirmBox(`Remove ${s.name}?`, "Remove")) { await api(`/api/streams/${s.id}`, { method: "DELETE" }); VIEWS.radio(v.replaceChildren() || v); } }, "sm"))));
+  if (!streams.length) list.append(h("li", { class: "muted" }, "No web radio yet. Add an internet radio or stream link below."));
+  v.append(h("div", { class: "card" }, h("h2", {}, "Web radio & streams"), list),
+    h("div", { class: "card" }, h("h2", {}, "Add a stream"), field("Name", name), field("Stream link", url),
+      h("p", { class: "small muted" }, "Tip: most internet radio stations list a direct stream link (.mp3, .aac, .m3u or .pls) on their website. Sites like radio-browser.info have thousands."),
+      h("div", { class: "row end" }, btn("Add", async () => {
+        await act(() => api("/api/streams", { body: { name: name.value, url: url.value } }), "Added"); v.innerHTML = ""; VIEWS.radio(v);
+      }, "primary"))));
+};
+
+// ----- Screen (signage) -----
+VIEWS.screen = async (v) => {
+  let sub = VIEWS.screen.sub || "media";
+  const d = await api("/api/signage").catch((e) => { toast(e.message, true); return null; });
+  if (!d) return;
+  const byId = Object.fromEntries(d.assets.map((a) => [a.id, a]));
+  const plName = (id) => id === "all" ? "All videos & images" : (d.playlists.find((p) => p.id === id) || {}).name || "?";
+  const reload = () => { v.innerHTML = ""; VIEWS.screen(v); };
+  const playing = d.player && d.player.asset;
+
+  // status card
+  v.append(h("div", { class: "card" },
+    h("div", { class: "row" }, h("div", { class: "grow" },
+      h("b", {}, d.now.label), h("div", { class: "small muted" },
+        playing ? `On screen: ${(byId[playing] || {}).name || d.player.name}` : (d.player.state === "idle" ? "Screen is idle" : "Starting…"),
+        ` · ${d.now.count} item(s) in rotation · Pi time ${d.server_time.replace("T", " ").slice(0, 16)}`)),
+      btn("⏭ Skip", () => act(() => api("/api/signage/skip", { body: {} }), "Skipped"), "sm"),
+      d.override ? btn("Stop 'play now'", async () => { await api("/api/signage/play-now", { method: "DELETE" }); reload(); }, "sm primary") : null,
+      btn(d.blank ? "Turn screen content on" : "Blank screen", async () => {
+        await api("/api/signage/settings", { method: "PUT", body: { blank: !d.blank } }); reload(); }, "sm"))));
+
+  const tabs = h("div", { class: "tabs2" });
+  for (const [id, label] of [["media", "Videos & images"], ["playlists", "Video playlists"], ["schedules", "Schedules"], ["settings", "Screen settings"]])
+    tabs.append(h("button", { class: sub === id ? "on" : "", onclick: () => { VIEWS.screen.sub = id; reload(); } }, label));
+  v.append(tabs);
+
+  if (sub === "media") {
+    const sel = new Set();
+    const bar = progressBar(); bar.style.display = "none";
+    const urlIn = h("input", { type: "url", placeholder: "Link to a video (YouTube, Vimeo, direct .mp4…)" });
+    const grid = h("div", { class: "grid" });
+    const filterSel = h("select", { onchange: () => draw() }, h("option", { value: "" }, "All"), h("option", { value: "on" }, "Enabled"),
+      h("option", { value: "off" }, "Disabled"), h("option", { value: "video" }, "Videos"), h("option", { value: "image" }, "Images"));
+    v.append(h("div", { class: "card" }, h("h2", {}, "Add videos & images"),
+      dropZone("Tap to choose files, or drop them here. H.264 MP4 up to 1080p plays best on a Pi 3.", "video/*,image/*", async (files) => {
+        bar.style.display = "";
+        await act(() => upload("/api/signage/upload", files, "files", bar.set), `Added ${files.length} file(s)`).catch(() => {});
+        reload();
+      }), bar,
+      h("div", { class: "row", style: "margin-top:10px" }, h("div", { class: "grow" }, urlIn),
+        btn("Download to Pi", async () => { await act(() => api("/api/signage/import-url", { body: { url: urlIn.value } }), "Downloading… it will appear here when done"); urlIn.value = ""; }, "primary")),
+      d.imports.length ? h("ul", { class: "list small" }, d.imports.slice(0, 3).map((j) => h("li", {}, j.status === "running" ? "⏳" : j.status === "done" ? "✓" : "⚠", h("div", { class: "t" }, j.message)))) : null));
+    const bulk = (action, extra = {}) => async () => {
+      if (!sel.size) return toast("Select items first", true);
+      if (action === "delete" && !(await confirmBox(`Delete ${sel.size} item(s) from the Pi?`))) return;
+      await act(() => api("/api/signage/assets/bulk", { body: { ids: [...sel], action, ...extra } }), "Done"); reload();
+    };
+    v.append(h("div", { class: "card" },
+      h("div", { class: "row", style: "margin-bottom:10px" }, h("h2", { class: "grow", style: "margin:0" }, `Library (${d.assets.length})`), filterSel),
+      h("div", { class: "row small", style: "margin-bottom:10px" }, "Selected:",
+        btn("Enable", bulk("enable"), "sm"), btn("Disable", bulk("disable"), "sm"),
+        btn("Add to playlist", async () => {
+          if (!d.playlists.length) return toast("Create a video playlist first", true);
+          const s = h("select", {}, d.playlists.map((p) => h("option", { value: p.id }, p.name)));
+          modal((close) => [h("h2", {}, "Add to playlist"), s, h("div", { class: "row end", style: "margin-top:12px" }, btn("Cancel", close),
+            btn("Add", async () => { close(); await bulk("add_to_playlist", { playlist_id: s.value })(); }, "primary"))]);
+        }, "sm"),
+        btn("Delete", bulk("delete"), "sm danger")),
+      grid));
+    function draw() {
+      grid.innerHTML = "";
+      const f = filterSel.value;
+      const list = d.assets.filter((a) => !f || (f === "on" && a.enabled) || (f === "off" && !a.enabled) || a.kind === f);
+      if (!list.length) grid.append(h("div", { class: "muted" }, "Nothing here yet."));
+      list.forEach((a, i) => {
+        const cb = h("input", { type: "checkbox", class: "sel", onchange: () => cb.checked ? sel.add(a.id) : sel.delete(a.id) });
+        const dateNote = (a.start_date || a.end_date) ? `📅 ${a.start_date || "…"} → ${a.end_date || "…"}` : "";
+        grid.append(h("div", { class: "asset" + (a.enabled ? "" : " dis") },
+          h("div", { class: "thumb", style: `background-image:url('/api/signage/assets/${a.id}/thumb')` },
+            h("span", { class: "k" }, a.kind === "video" ? `▶ ${a.length ? fmtTime(a.length) : "video"}` : `🖼 ${a.duration || d.image_seconds}s`)),
+          cb, playing === a.id ? h("span", { class: "pill on playing" }, "On screen") : null,
+          h("div", { class: "body" }, h("div", { class: "name", title: a.name }, a.name),
+            h("div", { class: "small muted" }, [a.enabled ? "Enabled" : "Disabled", a.source, fmtSize(a.size)].filter(Boolean).join(" · ")),
+            dateNote ? h("div", { class: "small muted" }, dateNote) : null,
+            a.warning ? h("div", { class: "small warn" }, "⚠ " + a.warning) : null,
+            h("div", { class: "row", style: "margin-top:6px" },
+              h("label", { class: "row small", title: "Show this on screen" }, h("input", { type: "checkbox", checked: a.enabled, onchange: async (e) => {
+                await api(`/api/signage/assets/${a.id}`, { method: "PUT", body: { enabled: e.target.checked } }); reload(); } }), "On"),
+              btn("▶", () => playNow("asset", a.id, a.name), "sm"),
+              btn("Edit", () => editAsset(a), "sm"),
+              h("a", { class: "btn sm", href: `/api/signage/assets/${a.id}/download`, download: "" }, "⬇"),
+              i > 0 && !f ? btn("←", async () => { const ids = d.assets.map((x) => x.id); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+                await api("/api/signage/assets/reorder", { body: { ids } }); reload(); }, "sm") : null))));
+      });
+    }
+    draw();
+  }
+
+  if (sub === "playlists") {
+    const list = h("ul", { class: "list" });
+    d.playlists.forEach((p) => list.append(h("li", {},
+      h("div", { class: "t" }, h("b", {}, p.name), h("div", { class: "small muted" }, `${p.items.length} item(s)${p.shuffle ? " · shuffle" : ""}${d.default_playlist === p.id ? " · default" : ""}`)),
+      btn("▶", () => playNow("playlist", p.id, p.name), "sm primary"), btn("Edit", () => editPlaylist(p), "sm"))));
+    if (!d.playlists.length) list.append(h("li", { class: "muted" }, "No video playlists yet. 'All videos & images' is always available."));
+    v.append(h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Video playlists"),
+      btn("+ New playlist", () => editPlaylist(null), "sm primary")), list));
+  }
+
+  if (sub === "schedules") {
+    const list = h("ul", { class: "list" });
+    d.schedules.forEach((s, i) => list.append(h("li", {},
+      h("input", { type: "checkbox", checked: s.enabled !== false, title: "On", onchange: async (e) => {
+        await api(`/api/signage/schedules/${s.id}`, { method: "PUT", body: { enabled: e.target.checked } }); reload(); } }),
+      h("div", { class: "t" }, h("b", {}, s.name || plName(s.playlist_id)),
+        h("div", { class: "small muted" }, `${s.days.length === 7 ? "Every day" : s.days.map((x) => DAYS[x]).join(", ")} · ${s.start === s.end ? "all day" : `${s.start}–${s.end}`} · plays ${plName(s.playlist_id)}${s.start_date || s.end_date ? ` · ${s.start_date || "…"} → ${s.end_date || "…"}` : ""}`)),
+      i > 0 ? btn("↑", async () => { const ids = d.schedules.map((x) => x.id); [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+        await api("/api/signage/schedules/reorder", { body: { ids } }); reload(); }, "sm") : null,
+      btn("Edit", () => editSchedule(s), "sm"))));
+    if (!d.schedules.length) list.append(h("li", { class: "muted" }, "No schedules. The default playlist plays all the time."));
+    v.append(h("div", { class: "card" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Schedules"),
+      btn("+ New schedule", () => editSchedule(null), "sm primary")),
+      h("p", { class: "small muted" }, "The first schedule (top of the list) that matches the current day and time wins. Outside all schedules, the default playlist plays. Disabled videos never play."),
+      list));
+  }
+
+  if (sub === "settings") {
+    const def = h("select", {}, h("option", { value: "all" }, "All videos & images"), d.playlists.map((p) => h("option", { value: p.id }, p.name)));
+    def.value = d.default_playlist || "all";
+    const secs = h("input", { type: "number", min: 1, value: d.image_seconds });
+    v.append(h("div", { class: "card" }, h("h2", {}, "Screen settings"),
+      field("Default playlist (plays when no schedule matches)", def),
+      field("Seconds to show each image (unless set per image)", secs),
+      h("p", { class: "small muted" }, "Videos always play silently. Music uses the speakers."),
+      h("div", { class: "row end" }, btn("Save", async () => {
+        await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value } }), "Saved"); reload();
+      }, "primary"))));
+  }
+
+  function playNow(kind, id, name) {
+    const mins = h("select", {}, h("option", { value: "" }, "Until I stop it"), [5, 15, 30, 60, 120].map((m) => h("option", { value: m }, `${m} minutes`)));
+    modal((close) => [h("h2", {}, `Play now: ${name}`), field("For how long?", mins),
+      h("p", { class: "small muted" }, "This takes over the screen, then schedules resume."),
+      h("div", { class: "row end" }, btn("Cancel", close), btn("Play now", async () => {
+        await act(() => api("/api/signage/play-now", { body: { kind, id, minutes: mins.value ? +mins.value : null } }), "Playing on screen"); close(); reload();
+      }, "primary"))]);
+  }
+  function editAsset(a) {
+    const name = h("input", { type: "text", value: a.name });
+    const dur = h("input", { type: "number", min: 0, value: a.duration || "" , placeholder: a.kind === "image" ? String(d.image_seconds) : "full" });
+    const sd = h("input", { type: "date", value: a.start_date || "" }), ed = h("input", { type: "date", value: a.end_date || "" });
+    const en = h("input", { type: "checkbox", checked: a.enabled });
+    modal((close) => [h("h2", {}, "Edit"), field("Name", name),
+      field(a.kind === "image" ? "Seconds on screen (blank = default)" : "Stop after seconds (blank = play the whole video)", dur),
+      h("div", { class: "row" }, h("div", { class: "grow" }, field("Show from (optional)", sd)), h("div", { class: "grow" }, field("Until (optional)", ed))),
+      h("label", { class: "row" }, en, "Enabled"),
+      a.codec ? h("p", { class: "small muted" }, `${a.codec} ${a.width || ""}×${a.height || ""} · ${fmtSize(a.size)} · ${a.filename}`) : null,
+      h("div", { class: "row end", style: "margin-top:12px" },
+        btn("Delete", async () => { if (await confirmBox(`Delete ${a.name}?`)) { await api(`/api/signage/assets/${a.id}`, { method: "DELETE" }); close(); reload(); } }, "danger"),
+        h("span", { class: "grow" }), btn("Cancel", close),
+        btn("Save", async () => { await act(() => api(`/api/signage/assets/${a.id}`, { method: "PUT",
+          body: { name: name.value, duration: dur.value ? +dur.value : null, start_date: sd.value, end_date: ed.value, enabled: en.checked } }), "Saved"); close(); reload(); }, "primary"))]);
+  }
+  function editPlaylist(p) {
+    let items = p ? p.items.map((i) => ({ ...i })) : [];
+    const name = h("input", { type: "text", value: p ? p.name : "" });
+    const shuffle = h("input", { type: "checkbox", checked: p ? p.shuffle : false });
+    const list = h("ul", { class: "list" });
+    const adder = h("select", {}, h("option", { value: "" }, "+ Add a video or image…"), d.assets.map((a) => h("option", { value: a.id }, a.name)));
+    adder.onchange = () => { if (adder.value) { items.push({ asset_id: adder.value }); adder.value = ""; drawItems(); } };
+    function drawItems() {
+      list.innerHTML = "";
+      items.forEach((it, i) => { const a = byId[it.asset_id]; if (!a) return;
+        const du = h("input", { type: "number", min: 0, value: it.duration || "", placeholder: "secs", style: "width:70px",
+          onchange: () => (it.duration = du.value ? +du.value : null) });
+        list.append(h("li", {}, h("div", { class: "t" }, h("b", {}, a.name), h("div", { class: "small muted" }, a.kind + (a.enabled ? "" : " · disabled (won't play)"))), du,
+          i > 0 ? btn("↑", () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; drawItems(); }, "sm") : null,
+          btn("✕", () => { items.splice(i, 1); drawItems(); }, "sm"))); });
+      if (!items.length) list.append(h("li", { class: "muted" }, "No items yet."));
+    }
+    drawItems();
+    modal((close) => [h("h2", {}, p ? "Edit video playlist" : "New video playlist"), field("Name", name), adder, list,
+      h("label", { class: "row", style: "margin-top:8px" }, shuffle, "Shuffle order"),
+      h("p", { class: "small muted" }, "Seconds per item are optional: for images it's the display time, for videos it stops early."),
+      h("div", { class: "row end", style: "margin-top:12px" },
+        p ? btn("Delete", async () => { if (await confirmBox(`Delete playlist ${p.name}? Its schedules are removed too.`)) {
+          await api(`/api/signage/playlists/${p.id}`, { method: "DELETE" }); close(); reload(); } }, "danger") : null,
+        h("span", { class: "grow" }), btn("Cancel", close),
+        btn("Save", async () => { const body = { name: name.value, items, shuffle: shuffle.checked };
+          await act(() => p ? api(`/api/signage/playlists/${p.id}`, { method: "PUT", body }) : api("/api/signage/playlists", { body }), "Saved"); close(); reload(); }, "primary"))]);
+  }
+  function editSchedule(s) {
+    s = s || { name: "", playlist_id: d.playlists[0] ? d.playlists[0].id : "all", days: [0, 1, 2, 3, 4, 5, 6], start: "09:00", end: "17:00", enabled: true };
+    const name = h("input", { type: "text", value: s.name || "", placeholder: "e.g. Morning relaxation" });
+    const pl = h("select", {}, h("option", { value: "all" }, "All videos & images"), d.playlists.map((p) => h("option", { value: p.id }, p.name)));
+    pl.value = s.playlist_id;
+    const st = h("input", { type: "time", value: s.start }), en = h("input", { type: "time", value: s.end });
+    const sd = h("input", { type: "date", value: s.start_date || "" }), ed = h("input", { type: "date", value: s.end_date || "" });
+    const dayBoxes = DAYS.map((dname, i) => h("input", { type: "checkbox", checked: s.days.includes(i) }));
+    modal((close) => [h("h2", {}, s.id ? "Edit schedule" : "New schedule"), field("Name", name), field("Play this playlist", pl),
+      h("div", { class: "days" }, DAYS.map((dname, i) => h("label", {}, dayBoxes[i], dname))),
+      h("div", { class: "row" }, h("div", { class: "grow" }, field("From", st)), h("div", { class: "grow" }, field("To", en))),
+      h("p", { class: "small muted" }, "Same start and end time = all day. An end before the start runs overnight."),
+      h("div", { class: "row" }, h("div", { class: "grow" }, field("Starting on date (optional)", sd)), h("div", { class: "grow" }, field("Ending on date (optional)", ed))),
+      h("div", { class: "row end", style: "margin-top:12px" },
+        s.id ? btn("Delete", async () => { await api(`/api/signage/schedules/${s.id}`, { method: "DELETE" }); close(); reload(); }, "danger") : null,
+        h("span", { class: "grow" }), btn("Cancel", close),
+        btn("Save", async () => {
+          const body = { name: name.value, playlist_id: pl.value, start: st.value, end: en.value, start_date: sd.value, end_date: ed.value,
+            days: dayBoxes.map((b, i) => (b.checked ? i : -1)).filter((i) => i >= 0) };
+          await act(() => s.id ? api(`/api/signage/schedules/${s.id}`, { method: "PUT", body }) : api("/api/signage/schedules", { body }), "Saved"); close(); reload();
+        }, "primary"))]);
+  }
+};
+
+// ----- Speakers -----
+VIEWS.speakers = async (v) => {
+  const out = await api("/api/outputs").catch(() => ({ jack: true, sonos: [] }));
+  const spot = await api("/api/spotify").catch(() => null);
+  const jack = h("input", { type: "checkbox", checked: out.jack, disabled: !isAdmin() });
+  const sonosList = h("ul", { class: "list" });
+  const chosen = new Set(out.sonos);
+  async function save() {
+    await act(() => api("/api/outputs", { method: "PUT", body: { jack: jack.checked, sonos: [...chosen] } }), "Speakers saved");
+  }
+  jack.onchange = save;
+  v.append(h("div", { class: "card" }, h("h2", {}, "Primary speakers"),
+    h("p", { class: "small muted" }, "Music plays on every speaker ticked here. Sonos speakers start and stop with the music (a few seconds behind)."),
+    h("ul", { class: "list" }, h("li", {}, jack, h("div", { class: "t" }, h("b", {}, "Built-in speakers (3.5 mm jack)"),
+      h("div", { class: "small muted" }, "Or the USB sound card chosen in Admin")))),
+    h("div", { class: "row", style: "margin-top:10px" }, h("h3", { class: "grow" }, "Sonos"),
+      btn("Search again", () => loadSonos(true), "sm")),
+    sonosList, out.last_error ? h("p", { class: "small warn" }, out.last_error) : null,
+    isAdmin() ? null : h("p", { class: "small muted" }, "Only admins can change the primary speakers.")));
+  if (spot) {
+    const nameIn = h("input", { type: "text", value: spot.name });
+    v.append(h("div", { class: "card" }, h("h2", {}, "Spotify"),
+      h("p", {}, spot.active ? h("span", { class: "pill on" }, "On") : h("span", { class: "pill off" }, "Off"),
+        ` In the Spotify app, tap the speaker icon and choose “${spot.name}”. Needs Spotify Premium. It plays through the 3.5 mm jack and pauses SpaCast music.`),
+      h("p", { class: "small muted" }, "To play Spotify on Sonos, pick the Sonos speaker in Spotify directly: Sonos has Spotify built in."),
+      isAdmin() ? h("div", { class: "row" }, h("div", { class: "grow" }, nameIn),
+        btn("Rename", () => act(() => api("/api/spotify", { body: { name: nameIn.value } }), "Renamed"), "sm"),
+        btn(spot.active ? "Turn off" : "Turn on", async () => { await act(() => api("/api/spotify", { body: { enabled: !spot.active } })); v.innerHTML = ""; VIEWS.speakers(v); }, "sm")) : null));
+  }
+  async function loadSonos(refresh) {
+    sonosList.innerHTML = ""; sonosList.append(h("li", { class: "muted" }, "Looking for Sonos speakers…"));
+    const sp = await api("/api/sonos" + (refresh ? "?refresh=1" : "")).catch((e) => { sonosList.innerHTML = ""; sonosList.append(h("li", { class: "muted" }, e.message)); return null; });
+    if (!sp) return;
+    sonosList.innerHTML = "";
+    if (!sp.length) sonosList.append(h("li", { class: "muted" }, "No Sonos speakers found on this network."));
+    for (const s of sp) {
+      const cb = h("input", { type: "checkbox", checked: chosen.has(s.uid), disabled: !isAdmin(),
+        onchange: () => { cb.checked ? chosen.add(s.uid) : chosen.delete(s.uid); save(); } });
+      const vol = h("input", { type: "range", min: 0, max: 100, value: s.volume || 0, style: "max-width:160px",
+        onchange: () => api(`/api/sonos/${s.uid}/volume`, { body: { volume: +vol.value } }) });
+      sonosList.append(h("li", {}, cb, h("div", { class: "t" }, h("b", {}, s.name),
+        h("div", { class: "small muted" }, s.error ? s.error : s.playing_ours ? "Playing SpaCast" : (s.state || "").toLowerCase())), vol));
+    }
+  }
+  loadSonos(false);
+};
+
+// ----- Admin -----
+VIEWS.admin = async (v) => {
+  if (!isAdmin()) return v.append(h("p", {}, "Admins only."));
+  const sys = await api("/api/system").catch((e) => { toast(e.message, true); return null; });
+  if (!sys) return;
+  const reload = () => { v.innerHTML = ""; VIEWS.admin(v); };
+  const sub = VIEWS.admin.sub || "general";
+  const tabs = h("div", { class: "tabs2" });
+  for (const [id, label] of [["general", "General"], ["network", "Wi-Fi & remote"], ["users", "Users"], ["drive", "Google Drive"], ["app", "Install app"], ["logs", "Logs"]])
+    tabs.append(h("button", { class: sub === id ? "on" : "", onclick: () => { VIEWS.admin.sub = id; reload(); } }, label));
+  v.append(tabs);
+
+  if (sub === "general") {
+    const updOut = h("div", { class: "small" });
+    const card = h("select", {}, sys.audio_cards.filter((c) => !/hdmi/i.test(c.id + c.name)).map((c) => h("option", { value: c.id }, `${c.id} — ${c.name}`)));
+    card.value = sys.audio_card;
+    const piTime = new Date(sys.time), drift = Math.abs(piTime - new Date()) / 60000;
+    const localLogin = h("input", { type: "checkbox", checked: sys.local_login, onchange: () =>
+      act(() => api("/api/system/local-login", { body: { required: localLogin.checked } }), "Saved") });
+    v.append(
+      h("div", { class: "card" }, h("h2", {}, "Updates"),
+        h("p", { class: "small muted" }, `Version ${sys.version.commit || "?"} (${sys.version.date || ""}) — ${sys.version.message || ""}`),
+        h("div", { class: "row" }, btn("Check for updates", async () => {
+          updOut.textContent = "Checking…";
+          const r = await api("/api/system/check-update").catch((e) => ({ ok: false, error: e.message }));
+          updOut.innerHTML = "";
+          if (!r.ok) updOut.append(h("span", { class: "bad" }, "Couldn't check: " + r.error));
+          else if (!r.behind) updOut.append(h("span", { class: "ok" }, "You're up to date."));
+          else updOut.append(h("div", {}, `${r.behind} update(s) available:`), h("ul", {}, r.changes.map((c) => h("li", {}, c))));
+        }), btn("Update now", async () => {
+          if (!(await confirmBox("Download and install the newest version? Music and screen restart briefly.", "Update"))) return;
+          await act(() => api("/api/system/update", { body: {} }), "Updating… the page reloads in about a minute");
+          setTimeout(() => location.reload(), 60000);
+        }, "primary")), updOut),
+      h("div", { class: "card" }, h("h2", {}, "Music output"),
+        field("Sound card for music (Headphones = 3.5 mm jack)", card),
+        h("div", { class: "row end" }, btn("Use this sound card", () => act(() => api("/api/system/audio-card", { body: { card: card.value } }), "Switched"), "primary"))),
+      h("div", { class: "card" }, h("h2", {}, "Clock"),
+        h("p", {}, `Pi time: ${piTime.toLocaleString()}`, drift > 2 ? h("span", { class: "warn" }, ` (off by ${Math.round(drift)} min)`) : h("span", { class: "ok" }, " ✓")),
+        h("p", { class: "small muted" }, "Schedules need the right time. Offline, the Pi can't fetch it, so set it from this device (or add a $5 RTC clock module)."),
+        btn("Set Pi clock from this device", () => act(() => api("/api/system/time", { body: { epoch: Math.floor(Date.now() / 1000) } }), "Clock set"))),
+      h("div", { class: "card" }, h("h2", {}, "Security"),
+        h("label", { class: "row" }, localLogin, "Require login on the local network too (the remote link always requires it)"),
+        h("p", { class: "small muted" }, "Also change the Pi's own login password (run passwd over SSH) or turn SSH off if you don't use it.")),
+      h("div", { class: "card" }, h("h2", {}, "Backup"),
+        h("p", { class: "small muted" }, "Settings, schedules, playlists and streams (not the media files)."),
+        h("div", { class: "row" }, h("a", { class: "btn", href: "/api/backup", download: "" }, "Download backup"),
+          dropZone("Restore: tap to choose a backup .zip", ".zip", async (files) => {
+            await act(() => upload("/api/restore", files.slice(0, 1), "file"), "Restored"); reload(); }))),
+      h("div", { class: "card" }, h("h2", {}, "System"),
+        h("p", { class: "small" }, `Address: ${sys.ips.join(", ") || "none"} · Disk: ${fmtSize(sys.disk.free)} free of ${fmtSize(sys.disk.total)}`),
+        h("p", { class: "small" }, Object.entries(sys.services).map(([k, on]) => h("span", { class: "pill " + (on ? "on" : "off"), style: "margin-right:6px" }, `${k} ${on ? "running" : "stopped"}`))),
+        h("div", { class: "row" },
+          btn("Restart screen player", () => act(() => api("/api/system/restart-player", { body: {} }), "Restarted")),
+          btn("Reboot", async () => { if (await confirmBox("Reboot the Pi?", "Reboot")) act(() => api("/api/system/reboot", { body: {} }), "Rebooting"); }),
+          btn("Shut down", async () => { if (await confirmBox("Shut down the Pi? You'll need to unplug and replug it to start again.", "Shut down")) act(() => api("/api/system/shutdown", { body: {} }), "Shutting down"); }, "danger"))));
+  }
+
+  if (sub === "network") {
+    const hs = sys.hotspot;
+    const ssid = h("input", { type: "text", value: hs.ssid }), pw = h("input", { type: "text", value: hs.password });
+    const hsOn = h("input", { type: "checkbox", checked: hs.enabled });
+    const wifiList = h("ul", { class: "list" });
+    const remote = await api("/api/remote").catch(() => ({ mode: "off" }));
+    const tok = h("input", { type: "password", placeholder: "Paste the tunnel token (or the whole install command)" });
+    const rurl = h("input", { type: "url", placeholder: "https://spa.yourdomain.com", value: remote.mode === "token" ? remote.url : "" });
+    v.append(
+      h("div", { class: "card" }, h("h2", {}, "Wi-Fi"),
+        h("p", { class: "small muted" }, hs.active ? `The SpaCast hotspot is on. Pick a Wi-Fi network below to join it.` : hs.wifi ? `Connected to “${hs.wifi}”.` : "Not on Wi-Fi."),
+        h("div", { class: "row" }, btn("Scan for networks", () => scan(), "primary")), wifiList),
+      h("div", { class: "card" }, h("h2", {}, "Setup hotspot (for new locations)"),
+        h("p", { class: "small muted" }, "If the Pi has no network for about 2 minutes, it makes its own Wi-Fi. Join it on your phone and open http://10.42.0.1 to reach this page. Playback is never interrupted."),
+        h("label", { class: "row" }, hsOn, "Turn on the hotspot automatically when there's no network"),
+        field("Hotspot name", ssid), field("Hotspot password (8+ characters)", pw),
+        h("div", { class: "row end" },
+          btn("Start hotspot now", () => act(() => api("/api/system/hotspot", { body: { now: "start" } }), "Hotspot starting")),
+          btn("Stop hotspot", () => act(() => api("/api/system/hotspot", { body: { now: "stop" } }), "Hotspot stopped")),
+          btn("Save", () => act(() => api("/api/system/hotspot", { body: { enabled: hsOn.checked, ssid: ssid.value, password: pw.value } }), "Saved"), "primary"))),
+      h("div", { class: "card" }, h("h2", {}, "Remote access (from anywhere)"),
+        h("p", {}, remote.mode === "off" ? h("span", { class: "pill off" }, "Off") : h("span", { class: "pill on" }, "On"),
+          remote.url ? h("span", {}, " ", h("a", { href: remote.url, target: "_blank" }, remote.url)) : null),
+        !remote.installed ? h("p", { class: "warn small" }, "cloudflared isn't installed yet; run Update while online.") : null,
+        h("p", { class: "small muted" }, "Uses a free Cloudflare Tunnel: no router changes, nothing opened to the internet except this page, and everyone must log in. See the README for the 10-minute setup, including Cloudflare Access so only invited email addresses get through."),
+        h("h3", {}, "Permanent link (recommended)"), field("Tunnel token", tok), field("Your web address for it", rurl),
+        h("div", { class: "row end" }, btn("Turn on", async () => { await act(() => api("/api/remote", { body: { mode: "token", token: tok.value, url: rurl.value } }), "Remote access on"); reload(); }, "primary")),
+        h("h3", {}, "Quick test link"),
+        h("p", { class: "small muted" }, "A random trycloudflare.com address with no Cloudflare account. It changes every restart and can't use Cloudflare Access, so use it only to try things out."),
+        h("div", { class: "row" }, btn("Start quick link", async () => { await act(() => api("/api/remote", { body: { mode: "quick" } }), "Starting… refresh in 10 seconds"); setTimeout(reload, 10000); }),
+          btn("Turn remote access off", async () => { await act(() => api("/api/remote", { body: { mode: "off" } }), "Off"); reload(); }, "danger"))));
+    async function scan() {
+      wifiList.innerHTML = ""; wifiList.append(h("li", { class: "muted" }, "Scanning…"));
+      const r = await api("/api/wifi").catch((e) => { toast(e.message, true); return null; });
+      wifiList.innerHTML = ""; if (!r) return;
+      r.networks.forEach((n) => wifiList.append(h("li", {}, h("div", { class: "t" }, h("b", {}, n.ssid),
+        h("div", { class: "small muted" }, `${n.signal}% ${n.secure ? "🔒" : "open"}${n.connected ? " · connected" : ""}${r.saved.includes(n.ssid) ? " · saved" : ""}`)),
+        n.connected ? null : btn("Join", () => join(n), "sm primary"),
+        r.saved.includes(n.ssid) ? btn("Forget", async () => { await act(() => api("/api/wifi/forget", { body: { name: n.ssid } }), "Forgotten"); scan(); }, "sm") : null)));
+      if (!r.networks.length) wifiList.append(h("li", { class: "muted" }, "No networks found. (While the hotspot is on, scanning can be limited; try again.)"));
+    }
+    function join(n) {
+      const p = h("input", { type: "password", placeholder: n.secure ? "Wi-Fi password" : "(open network)" });
+      modal((close) => [h("h2", {}, `Join “${n.ssid}”`), n.secure ? field("Password", p) : null,
+        h("p", { class: "small warn" }, "If your phone is on the SpaCast hotspot, it will disconnect. Join the same Wi-Fi on your phone, then open http://" + (state.me.hostname || "spacast") + ".local. If the password is wrong, the hotspot comes back within a couple of minutes."),
+        h("div", { class: "row end" }, btn("Cancel", close), btn("Join", async () => {
+          await act(() => api("/api/wifi/join", { body: { ssid: n.ssid, password: p.value } }), "Joining…"); close(); }, "primary"))]);
+    }
+  }
+
+  if (sub === "users") {
+    const users = await api("/api/users").catch(() => []);
+    const un = h("input", { type: "text", autocapitalize: "none" }), up = h("input", { type: "password", autocomplete: "new-password" });
+    const role = h("select", {}, h("option", { value: "member" }, "Member: music & screen"), h("option", { value: "admin" }, "Admin: everything"));
+    const cur = h("input", { type: "password", autocomplete: "current-password" }), np = h("input", { type: "password", autocomplete: "new-password" });
+    v.append(h("div", { class: "card" }, h("h2", {}, "People"),
+      h("ul", { class: "list" }, users.map((u) => h("li", {}, h("div", { class: "t" }, h("b", {}, u.username), h("div", { class: "small muted" }, u.role)),
+        btn("Reset password", async () => { const p = prompt(`New password for ${u.username} (8+ characters)`); if (p)
+          await act(() => api(`/api/users/${u.username}`, { method: "PUT", body: { password: p } }), "Password changed"); }, "sm"),
+        btn(u.role === "admin" ? "Make member" : "Make admin", async () => { await act(() => api(`/api/users/${u.username}`, { method: "PUT", body: { role: u.role === "admin" ? "member" : "admin" } })); reload(); }, "sm"),
+        btn("Remove", async () => { if (await confirmBox(`Remove ${u.username}?`, "Remove")) { await act(() => api(`/api/users/${u.username}`, { method: "DELETE" })); reload(); } }, "sm danger"))))),
+      h("div", { class: "card" }, h("h2", {}, "Invite someone"), field("User name", un), field("Password (8+ characters; they can change it)", up), field("Role", role),
+        h("div", { class: "row end" }, btn("Add", async () => { await act(() => api("/api/users", { body: { username: un.value, password: up.value, role: role.value } }), "Added"); reload(); }, "primary"))),
+      h("div", { class: "card" }, h("h2", {}, "My password"), field("Current password", cur), field("New password", np),
+        h("div", { class: "row end" }, btn("Change", () => act(() => api("/api/me/password", { body: { current: cur.value, password: np.value } }), "Changed"), "primary"))));
+  }
+
+  if (sub === "drive") {
+    const d = await api("/api/drive").catch(() => null); if (!d) return;
+    const s = d.settings;
+    const sigs = await api("/api/signage").catch(() => ({ playlists: [] }));
+    const en = h("input", { type: "checkbox", checked: s.enabled }), folder = h("input", { type: "text", value: s.folder_id, placeholder: "Drive folder link or ID" });
+    const tok = h("textarea", { rows: 3, placeholder: d.connected ? "Connected ✓ (paste a new token only to replace it)" : "Paste the token from rclone authorize" });
+    const every = h("input", { type: "number", min: 5, value: s.interval_minutes });
+    const enNew = h("input", { type: "checkbox", checked: s.enable_new }), rmDel = h("input", { type: "checkbox", checked: s.remove_deleted });
+    const pl = h("select", {}, h("option", { value: "" }, "Just the library"), sigs.playlists.map((p) => h("option", { value: p.id }, p.name)));
+    pl.value = s.playlist_id || "";
+    v.append(h("div", { class: "card" }, h("h2", {}, "Google Drive drop folder"),
+      h("p", { class: "small muted" }, "Put videos or images in a Google Drive folder and the Pi copies them in automatically when it's online. The Pi's own library stays the main copy; nothing on your Drive is changed."),
+      h("p", {}, d.connected ? h("span", { class: "pill on" }, "Connected") : h("span", { class: "pill off" }, "Not connected"),
+        ` Last check: ${d.last_run ? d.last_run.replace("T", " ") : "never"} — ${d.last_result}`),
+      !d.rclone_installed ? h("p", { class: "warn small" }, "rclone isn't installed yet; run Update while online.") : null,
+      h("label", { class: "row" }, en, "Check the folder automatically"), field("Folder", folder),
+      field("Google sign-in token", tok),
+      h("details", { class: "small muted" }, h("summary", {}, "How to get the token (once, 2 minutes)"),
+        h("ol", {}, h("li", {}, "On a Mac or PC, install rclone from rclone.org/downloads."),
+          h("li", {}, "In a terminal run: rclone authorize \"drive\" \"eyJzY29wZSI6ImRyaXZlLnJlYWRvbmx5In0\""),
+          h("li", {}, "Sign in with Google in the browser that opens and allow access (read-only)."),
+          h("li", {}, "Copy everything between the ---> and <--- lines and paste it above."))),
+      h("div", { class: "row" }, h("span", {}, "Check every"), every, h("span", {}, "minutes")),
+      h("label", { class: "row" }, enNew, "New files start enabled (show on screen right away)"),
+      field("Also add new files to", pl),
+      h("label", { class: "row" }, rmDel, "Delete from the Pi when deleted from Drive"),
+      h("div", { class: "row end" },
+        d.connected ? btn("Disconnect", async () => { await act(() => api("/api/drive", { method: "DELETE" }), "Disconnected"); reload(); }, "danger") : null,
+        btn("Check now", () => act(() => api("/api/drive/sync", { body: {} }), "Checking…")),
+        btn("Save", async () => { await act(() => api("/api/drive", { method: "PUT", body: { enabled: en.checked, folder: folder.value, token: tok.value,
+          interval_minutes: +every.value, enable_new: enNew.checked, remove_deleted: rmDel.checked, playlist_id: pl.value } }), "Saved"); reload(); }, "primary"))));
+  }
+
+  if (sub === "app") v.append(installCard());
+
+  if (sub === "logs") {
+    const pre = h("pre", { class: "log" }, "Pick a service");
+    const sel = h("select", {}, ["spa-web", "spa-player", "mpd", "raspotify", "spa-update", "spa-hotspot"].map((s) => h("option", { value: s }, s)));
+    const load = async () => { pre.textContent = "Loading…"; const r = await api("/api/system/logs?service=" + sel.value).catch((e) => ({ log: e.message })); pre.textContent = r.log; pre.scrollTop = 1e9; };
+    sel.onchange = load;
+    v.append(h("div", { class: "card" }, h("div", { class: "row" }, sel, btn("Refresh", load, "sm")), pre)); load();
+  }
+};
+
+function installCard() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const android = /Android/.test(ua), mac = /Macintosh/.test(ua) && !ios, win = /Windows/.test(ua);
+  const secure = location.protocol === "https:" || location.hostname === "localhost";
+  const installBtn = state.installPrompt ? btn("Install SpaCast", async () => { state.installPrompt.prompt(); state.installPrompt = null; }, "primary") : null;
+  const sect = (title, on, ...body) => h("div", { class: "card", style: on ? "border-color:var(--accent2)" : "" }, h("h2", {}, title + (on ? " (this device)" : "")), ...body);
+  return h("div", {},
+    h("div", { class: "card" }, h("h2", {}, "Put SpaCast on your home screen or desktop"),
+      h("p", { class: "small muted" }, "It opens full screen like an app. Install it from the address you'll normally use: the local address at the spa, or your remote link for anywhere."),
+      installBtn,
+      !secure ? h("p", { class: "small muted" }, "Tip: phones and Chrome give the best app install over https, which your remote link provides. Over the local address, the shortcut options below always work.") : null),
+    sect("iPhone / iPad", ios,
+      h("ol", {}, h("li", {}, "Open this page in Safari."), h("li", {}, "Tap the Share button, then “Add to Home Screen”."), h("li", {}, "Tap Add."))),
+    sect("Android", android,
+      h("ol", {}, h("li", {}, "Open this page in Chrome."), h("li", {}, "Tap ⋮ then “Install app” or “Add to Home screen”."))),
+    sect("Windows", win,
+      h("p", {}, "In Chrome or Edge, click the install icon at the right of the address bar (or ⋮ → “Install SpaCast”)."),
+      h("p", {}, "Or download a desktop shortcut: ", h("a", { class: "btn sm", href: "/shortcut/windows" }, "SpaCast.url"))),
+    sect("Mac", mac,
+      h("p", {}, "In Safari: File → “Add to Dock”. In Chrome: ⋮ → “Cast, save and share” → “Install page as app”."),
+      h("p", {}, "Or download a shortcut for the Dock or desktop: ", h("a", { class: "btn sm", href: "/shortcut/mac" }, "SpaCast.webloc"))));
+}
+
+// ---------- boot ----------
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.installPrompt = e; });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+(async function boot() {
+  try { state.me = await api("/api/me"); } catch (_) { return; }
+  if (!state.me.user) return showLogin();
+  if (state.me.user.setup) { state.me.needs_setup = true; return showLogin(); }
+  const want = location.hash.slice(1);
+  go(TABS.some((t) => t.id === want && (!t.admin || isAdmin())) ? want : "music");
+  pollStatus();
+  state.timer = setInterval(() => { if (!document.hidden) pollStatus(); }, 2000);
+})();

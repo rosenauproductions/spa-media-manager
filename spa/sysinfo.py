@@ -1,0 +1,142 @@
+"""System helpers: IPs, version, disk, and the root-only actions done through spa-admin."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+
+from . import config
+
+
+def ip_addresses() -> list[str]:
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3).stdout
+        ips = [i for i in out.split() if ":" not in i]
+        if ips:
+            return ips
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return [ip]
+    except OSError:
+        return []
+
+
+def ip_for_peer(peer: str) -> str:
+    """Our address as seen from a given device on the LAN (e.g. a Sonos speaker)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((peer, 1400))
+        return s.getsockname()[0]
+    finally:
+        s.close()
+
+
+def _git(*args: str, timeout: int = 20) -> str:
+    r = subprocess.run(["git", "-C", str(config.APP_DIR), *args], capture_output=True, text=True, timeout=timeout)
+    return r.stdout.strip()
+
+
+def version() -> dict:
+    try:
+        return {
+            "commit": _git("rev-parse", "--short", "HEAD"),
+            "date": _git("log", "-1", "--format=%cd", "--date=short"),
+            "message": _git("log", "-1", "--format=%s"),
+            "branch": _git("rev-parse", "--abbrev-ref", "HEAD"),
+        }
+    except (OSError, subprocess.SubprocessError):
+        return {"commit": "unknown"}
+
+
+def check_for_update() -> dict:
+    """Fetch from GitHub and report how many new commits are waiting (needs internet)."""
+    try:
+        branch = _git("rev-parse", "--abbrev-ref", "HEAD") or "main"
+        r = subprocess.run(
+            ["git", "-C", str(config.APP_DIR), "fetch", "--quiet", "origin", branch],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode != 0:
+            return {"ok": False, "error": (r.stderr or "fetch failed").strip()[-300:]}
+        behind = _git("rev-list", "--count", f"HEAD..origin/{branch}")
+        log = _git("log", "--format=%h %s", f"HEAD..origin/{branch}")
+        return {"ok": True, "behind": int(behind or 0), "changes": log.splitlines()[:20]}
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+
+
+def disk() -> dict:
+    u = shutil.disk_usage(config.DATA_DIR if config.DATA_DIR.exists() else "/")
+    return {"total": u.total, "used": u.used, "free": u.free}
+
+
+def audio_cards() -> list[dict]:
+    """Sound cards from /proc/asound/cards, e.g. Headphones (3.5 mm), vc4hdmi, USB DAC."""
+    cards = []
+    try:
+        text = Path("/proc/asound/cards").read_text()
+    except OSError:
+        return cards
+    for m in re.finditer(r"^\s*(\d+)\s+\[(\S+)\s*\]:\s*(.*?)\s*-\s*(.*)$", text, re.M):
+        cards.append({"index": int(m.group(1)), "id": m.group(2), "driver": m.group(3), "name": m.group(4)})
+    return cards
+
+
+def current_audio_card() -> str:
+    try:
+        m = re.search(r'pcm\s+"hw:CARD=([^,"]+)', Path("/etc/asound.conf").read_text())
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+def service_active(name: str) -> bool:
+    r = subprocess.run(["systemctl", "is-active", "--quiet", name], timeout=5)
+    return r.returncode == 0
+
+
+def admin(*args: str, timeout: int = 60, env: dict | None = None) -> dict:
+    """Run a whitelisted root action (see bin/spa-admin). Secrets go in env, not on the command line."""
+    cmd = ["sudo", "-n"]
+    if env:
+        cmd += [f"--preserve-env={','.join(env)}"]
+    try:
+        r = subprocess.run(cmd + [config.ADMIN_CMD, *args], capture_output=True, text=True, timeout=timeout,
+                           env={**os.environ, **(env or {})})
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "output": str(e)}
+    return {"ok": r.returncode == 0, "output": (r.stdout + r.stderr).strip()[-2000:]}
+
+
+def hotspot_status() -> dict:
+    try:
+        out = subprocess.run(
+            ["nmcli", "-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {"active": False, "wifi": None}
+    active = any(line.startswith("spa-hotspot:") for line in out.splitlines())
+    wifi = next(
+        (line.split(":")[0] for line in out.splitlines() if ":802-11-wireless:" in line and not line.startswith("spa-hotspot:")),
+        None,
+    )
+    return {"active": active, "wifi": wifi}
+
+
+def quick_tunnel_url() -> str | None:
+    try:
+        out = subprocess.run(["journalctl", "-u", "spa-remote-quick", "-n", "200", "--no-pager", "-o", "cat"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", out)
+    return found[-1] if found else None

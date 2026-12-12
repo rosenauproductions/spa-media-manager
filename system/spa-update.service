@@ -1,0 +1,6 @@
+[Unit]
+Description=SpaCast update (git pull + reinstall)
+
+[Service]
+Type=oneshot
+ExecStart=@APP@/update.sh

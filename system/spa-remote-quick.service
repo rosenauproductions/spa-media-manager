@@ -1,0 +1,12 @@
+[Unit]
+Description=Spa remote access, quick link (trycloudflare.com, address changes on restart)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel --url http://127.0.0.1:80
+Restart=always
+RestartSec=10
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target
