@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 
-from . import config, idlescreen, library, sysinfo
+from . import config, idlescreen, library, nowplaying, sysinfo
 
 log = logging.getLogger("spa.player")
 MAX_VIDEO_SECONDS = 6 * 3600
@@ -199,6 +199,8 @@ class Player:
         self.overlay_sig = ""
         self.overlay_check = 0.0
         self.stats_on = False
+        self.nowplaying = nowplaying.Overlay(self)
+        self.nowplaying.start_thread()
         self.stats_check = 0.0
         self.stats_base: tuple[float, int] | None = None
 

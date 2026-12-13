@@ -46,6 +46,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Logo on screen:** in **Screen → Branding** you can show your logo in a corner on top of every video and picture. Pick the corner, size, opacity and distance from the edge, with a live preview.
 
+**Now playing (CD animation):** in **Screen → Now playing**, turn on an overlay that plays when a song starts: a CD case with the album cover slides in, the CD comes out and spins, then goes back in. You can set the corner, size, how far the CD comes out, spin time and speed, how long it stays, which song info shows (title, artist, album, time), opacity and smoothness. It has a live preview and a "Show it on the TV now" button.
+
 **TV picture:** in **Screen → Screen settings**, choose the resolution (720p is smoothest on a Pi 3), fit (Fill removes black bars), decoding and drawing mode. Turn on the **FPS meter** to see frames per second and dropped frames on the TV and in the page.
 
 **Schedules:** each schedule plays one video playlist on chosen days between two times (an end time before the start time runs overnight). The first matching schedule wins. When nothing matches, the **default playlist** plays. Disabled items and items outside their dates never play.

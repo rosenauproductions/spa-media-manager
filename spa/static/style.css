@@ -140,3 +140,7 @@ pre.log { background: #0a1214; padding: 10px; border-radius: 10px; max-height: 5
 .spot-art { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; flex: none; }
 .spot-art.sm { width: 40px; height: 40px; }
 .pair-code { font-size: 1.3em; letter-spacing: .12em; white-space: nowrap; }
+
+/* Now playing preview */
+.np-preview { width: 100%; max-width: 720px; aspect-ratio: 16 / 9; display: block; border-radius: 10px; border: 1px solid var(--line); background: #0d1b20; margin: 10px 0 8px; }
+.np-val { min-width: 9em; text-align: right; }

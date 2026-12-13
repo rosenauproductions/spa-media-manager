@@ -486,7 +486,7 @@ VIEWS.screen = async (v) => {
         await api("/api/signage/settings", { method: "PUT", body: { blank: !d.blank } }); reload(); }, "sm"))));
 
   const tabs = h("div", { class: "tabs2" });
-  for (const [id, label] of [["media", "Videos & images"], ["playlists", "Video playlists"], ["schedules", "Schedules"], ["settings", "Screen settings"], ["branding", "Branding"]])
+  for (const [id, label] of [["media", "Videos & images"], ["playlists", "Video playlists"], ["schedules", "Schedules"], ["settings", "Screen settings"], ["branding", "Branding"], ["nowplaying", "Now playing"]])
     tabs.append(h("button", { class: sub === id ? "on" : "", onclick: () => { VIEWS.screen.sub = id; reload(); } }, label));
   v.append(tabs);
 
@@ -632,6 +632,60 @@ VIEWS.screen = async (v) => {
       h("div", { class: "row end" }, btn("Save", async () => {
         await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value } }), "Saved"); reload();
       }, "primary"))));
+  }
+
+  if (sub === "nowplaying") {
+    const n = await api("/api/signage/nowplaying");
+    const sample = playing || (d.assets.find((a) => a.enabled && a.kind === "video") || {}).id || "";
+    const img = h("img", { class: "np-preview", alt: "Preview" });
+    let phase = "spin", corner = n.corner;
+    const num = (key, min, max, step, unit, help) => {
+      const el = h("input", { type: "range", min, max, step, value: n[key] });
+      const out = h("span", { class: "muted small np-val" });
+      const show = () => (out.textContent = unit(+el.value));
+      el.oninput = show; el.onchange = () => save(); show();
+      return { el, row: field(help, h("div", { class: "row" }, h("div", { class: "grow" }, el), out)), get: () => +el.value };
+    };
+    const chk = (key, label) => { const el = h("input", { type: "checkbox", checked: n[key], onchange: () => save() }); return { el, row: h("label", { class: "row" }, el, label) }; };
+    const on = chk("enabled", h("b", {}, "Show the CD animation on the TV when a song starts"));
+    const size = num("size", 8, 45, 1, (v) => `${v}% of the screen`, "Size of the CD case");
+    const out = num("cd_out", 10, 100, 5, (v) => `${v}%`, "How far the CD comes out");
+    const spin = num("spin_seconds", 0, 120, 1, (v) => (v ? `${v} s` : "the whole song"), "How long the CD spins (0 = the whole song)");
+    const rpm = num("rpm", 2, 60, 1, (v) => `${v} turns a minute`, "Spin speed");
+    const hold = num("hold_seconds", -1, 120, 1, (v) => (v < 0 ? "the whole song" : v ? `${v} s` : "hide right away"), "Keep the case and song info on screen after the CD goes back (-1 = the whole song)");
+    const opac = num("opacity", 10, 100, 5, (v) => `${v}%`, "Opacity");
+    const marg = num("margin", 0, 15, 0.5, (v) => `${v}%`, "Distance from the edge");
+    const fps = num("fps", 4, 30, 1, (v) => `${v} frames a second`, "Smoothness (lower is lighter on the Pi; 12 is a good balance)");
+    const title = chk("show_title", "Song title"), artist = chk("show_artist", "Artist"), album = chk("show_album", "Album"), time = chk("show_time", "Time and progress bar");
+    const cornerBtns = h("div", { class: "bp-corners" });
+    const labels = { tl: "↖ Top left", tr: "↗ Top right", bl: "↙ Bottom left", br: "↘ Bottom right" };
+    const drawCorners = () => { cornerBtns.innerHTML = "";
+      for (const c of ["tl", "tr", "bl", "br"]) cornerBtns.append(h("button", { class: "btn sm" + (c === corner ? " primary" : ""), onclick: () => { corner = c; drawCorners(); save(); } }, labels[c])); };
+    const phaseBtns = h("div", { class: "bp-corners" });
+    const drawPhases = () => { phaseBtns.innerHTML = "";
+      for (const [p, l] of [["in", "Case appears"], ["out", "CD coming out"], ["spin", "Spinning"], ["back", "CD back in"]])
+        phaseBtns.append(h("button", { class: "btn sm" + (p === phase ? " primary" : ""), onclick: () => { phase = p; drawPhases(); refresh(); } }, l)); };
+    const refresh = () => { img.src = `/api/signage/nowplaying/preview?phase=${phase}&bg=${sample}&t=${Date.now()}`; };
+    let saving;
+    async function save() {
+      clearTimeout(saving);
+      saving = setTimeout(async () => {
+        await api("/api/signage/nowplaying", { method: "PUT", body: { enabled: on.el.checked, corner, size: size.get(), cd_out: out.get(), spin_seconds: spin.get(), rpm: rpm.get(),
+          hold_seconds: hold.get(), opacity: opac.get(), margin: marg.get(), fps: fps.get(), show_title: title.el.checked, show_artist: artist.el.checked,
+          show_album: album.el.checked, show_time: time.el.checked } }).catch((e) => toast(e.message, true));
+        refresh();
+      }, 250);
+    }
+    drawCorners(); drawPhases(); refresh();
+    v.append(h("div", { class: "card" }, h("h2", {}, "Now playing: CD animation"),
+      h("p", { class: "small muted" }, "When a song starts (SpaCast music or Spotify), a CD case with the album cover slides in, the CD comes out and spins, then goes back in. It plays on top of videos and pictures. Changes save as you go."),
+      on.row, img, phaseBtns,
+      h("div", { class: "row", style: "margin:10px 0" }, btn("▶ Show it on the TV now", () => act(() => api("/api/signage/nowplaying/show", { body: {} }), "Playing the animation on the TV"), "primary"),
+        h("span", { class: "small muted" }, "Uses the song playing now, or a demo.")),
+      field("Corner", cornerBtns), size.row, out.row, spin.row, rpm.row, hold.row,
+      h("h3", {}, "Song info"), h("div", { class: "row", style: "flex-wrap:wrap;gap:14px" }, title.row, artist.row, album.row, time.row),
+      h("h3", {}, "Look"), opac.row, marg.row, fps.row,
+      h("p", { class: "small muted" }, "Album covers come from a cover.jpg / folder.jpg in the album's folder, the picture inside the song file, or Spotify. Web radio shows your logo.")));
   }
 
   if (sub === "branding") {

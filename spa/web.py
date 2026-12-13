@@ -775,6 +775,63 @@ def branding_put(body: dict = Body(...)):
     return config.load_settings()["branding"]
 
 
+@app.get("/api/signage/nowplaying")
+def nowplaying_get():
+    from . import nowplaying
+
+    return nowplaying.settings()
+
+
+@app.put("/api/signage/nowplaying")
+def nowplaying_put(body: dict = Body(...)):
+    from . import nowplaying
+
+    out = {}
+    for key in ("enabled", "show_title", "show_artist", "show_album", "show_time"):
+        if key in body:
+            out[key] = bool(body[key])
+    if "corner" in body:
+        if body["corner"] not in ("tl", "tr", "bl", "br"):
+            bad("Pick a corner")
+        out["corner"] = body["corner"]
+    limits = {"size": (8, 45), "cd_out": (10, 100), "spin_seconds": (0, 600), "rpm": (2, 120),
+              "hold_seconds": (-1, 600), "opacity": (10, 100), "fps": (4, 30), "margin": (0, 15)}
+    for key, (lo, hi) in limits.items():
+        if key in body:
+            try:
+                out[key] = max(lo, min(hi, round(float(body[key]), 1)))
+            except (TypeError, ValueError):
+                bad(f"Bad {key}")
+    config.save_settings({"nowplaying": out})
+    return nowplaying.settings()
+
+
+@app.post("/api/signage/nowplaying/show")
+def nowplaying_show():
+    """Play the animation on the TV now (current song, or a demo)."""
+    from . import nowplaying
+
+    nowplaying.TRIGGER.parent.mkdir(parents=True, exist_ok=True)
+    nowplaying.TRIGGER.write_text(str(dt.datetime.now()))
+    return {"ok": True}
+
+
+@app.get("/api/signage/nowplaying/preview")
+def nowplaying_preview(phase: str = "spin", bg: str = ""):
+    from PIL import Image
+
+    from . import nowplaying
+
+    back = None
+    if bg:
+        thumb = config.THUMBS_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '', bg)}.jpg"
+        if thumb.exists():
+            back = Image.open(thumb)
+    song = nowplaying.current_song()
+    data = nowplaying.preview_png(back, phase if phase in ("in", "out", "spin", "back") else "spin", song)
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/signage/play-now")
 def play_now(body: dict = Body(...)):
     kind, ident = body.get("kind"), body.get("id")
