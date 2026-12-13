@@ -116,5 +116,7 @@ Rescan reads the whole library again (shares keep a saved list and refresh it ev
 ## TV look
 
 Owner → TV look on a phone: the lights inside the cabinet (bubble tubes with a turning color wheel,
-Christmas lights, neon, classic warm, dim) and the camera (look down from above, from the side,
+Christmas: lights, a tree, presents, Santa and friends and a train on a shelf; neon, classic warm, dim), falling snow, and the camera (look down from above, from the side,
 zoom, and whether it moves in close while the arm works). Changes show on the TV within seconds.
+
+Christmas models: “Stylized Christmas Pack” by WillowBoxArt (sketchfab.com/willowboxart), CC BY 4.0.

@@ -218,7 +218,7 @@
     $('cards-on').checked = s.cards !== false;
     const lk = s.look || {};
     $('lk-lights').value = lk.lights || 'bubbler'; $('lk-tilt').value = lk.tilt ?? 10; $('lk-side').value = lk.side ?? 0;
-    $('lk-zoom').value = lk.zoom ?? 1; $('lk-follow').checked = lk.follow !== false; lookLabels();
+    $('lk-zoom').value = lk.zoom ?? 1; $('lk-follow').checked = lk.follow !== false; $('lk-snow').checked = !!lk.snow; lookLabels();
     const cats = await api('/api/categories'), cs = $('cat'); cs.innerHTML = '';
     cats.forEach((c) => { const o = el('option', '', (c.kind === 'genre' ? 'Genre: ' : c.kind === 'playlist' ? 'Playlist: ' : '') + c.name); o.value = c.id; cs.appendChild(o); });
     cs.value = s.category;
@@ -248,9 +248,10 @@
   function sendLook() {
     lookLabels(); clearTimeout(lookTimer);
     lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { lights: $('lk-lights').value, tilt: +$('lk-tilt').value,
-      side: +$('lk-side').value, zoom: +$('lk-zoom').value, follow: $('lk-follow').checked } })), 250);
+      side: +$('lk-side').value, zoom: +$('lk-zoom').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked } })), 250);
   }
-  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-follow'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
+  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-follow', 'lk-snow'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
+  $('lk-lights').addEventListener('change', () => { if ($('lk-lights').value === 'christmas') { $('lk-snow').checked = true; sendLook(); } });
   document.querySelectorAll('.lk-pre').forEach((b) => b.onclick = () => { $('lk-tilt').value = b.dataset.t; $('lk-side').value = b.dataset.s; $('lk-zoom').value = b.dataset.z; sendLook(); });
   $('pin-go').onclick = safe(async () => { await post('/api/admin/login', { pin: $('pin').value }); $('pin').value = ''; loadOwner(); });
   $('logout').onclick = safe(async () => { await post('/api/admin/logout'); loadOwner(); });

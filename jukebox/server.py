@@ -330,8 +330,9 @@ def set_settings(body: dict = Body(...)):
         for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6)):
             if k in lk:
                 out[k] = round(max(lo, min(hi, float(lk[k]))), 2)
-        if "follow" in lk:
-            out["follow"] = bool(lk["follow"])
+        for k in ("follow", "snow"):
+            if k in lk:
+                out[k] = bool(lk[k])
         changes["look"] = out
     if "cards" in body:
         changes["cards"] = bool(body["cards"])

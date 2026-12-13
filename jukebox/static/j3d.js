@@ -220,7 +220,9 @@ const LIGHT_SHOWS = {
       fx.add(m, g); bulbs.push(m);
     }
     const lights = addLights([0xff5533, 0x33ff77]);
-    fxTick = (t) => {
+    christmasScene();
+    fxTick = (t, dt) => {
+      if (trainTick) trainTick(t, dt);
       for (const b of bulbs) {
         const d = b.userData, k = 0.55 + 0.45 * Math.sin(t * d.sp + d.ph);
         b.material.color.copy(d.base).multiplyScalar(0.35 + 0.65 * k); d.g.material.opacity = 0.15 + 0.5 * k;
@@ -246,10 +248,108 @@ const LIGHT_SHOWS = {
   },
   classic() {}, dim() {},
 };
+// ---------- Christmas: a train along the front, a tree, presents and friends ----------
+const XMAS_CREDIT = '“Stylized Christmas Pack” by WillowBoxArt (sketchfab.com/willowboxart), CC BY 4.0';
+let xmasPack = null, trainTick = null;
+const loadXmas = () => (xmasPack ||= new Promise((res, rej) => new GLTFLoader().load('/static/models/christmas-pack.glb', (g) => res(g.scene), undefined, rej)));
+function prop(root, name, h) {   // a copy of one model from the pack, standing on the floor, h tall
+  const src = root.getObjectByName(name);
+  if (!src) return null;
+  root.updateMatrixWorld(true);
+  const o = src.clone(true);
+  src.matrixWorld.decompose(o.position, o.quaternion, o.scale);
+  const inner = new THREE.Group(); inner.add(o);
+  const box = new THREE.Box3().setFromObject(inner), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+  const k = h / size.y;
+  inner.scale.setScalar(k); inner.position.set(-c.x * k, -box.min.y * k, -c.z * k);
+  const outer = new THREE.Group(); outer.add(inner);
+  outer.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  outer.userData.size = size.multiplyScalar(k);
+  return outer;
+}
+async function christmasScene() {
+  const group = fx;   // cleared when the lights change
+  let root;
+  try { root = await loadXmas(); } catch (e) { console.warn('christmas pack', e); return; }
+  if (fxStyle !== 'christmas') return;
+  $('credit').textContent = cab.credit + ' · ' + XMAS_CREDIT;
+  const place = (name, h, x, z, rotY = 0) => {
+    const o = prop(root, name, h); if (!o) return null;
+    o.position.set(x, B.y0, z); o.rotation.y = rotY; group.add(o); return o;
+  };
+  const fz = B.zf - 0.085;
+  place('WBA_Environment_ChristmasTree', 0.2, B.x0 + 0.07, fz - 0.02);
+  place('WBA_Prop_GiftBox_01', 0.03, B.x0 + 0.13, fz + 0.03, 0.4);
+  place('WBA_Prop_GiftBox_03', 0.026, B.x0 + 0.035, fz + 0.04, -0.3);
+  place('WBA_Prop_GiftSack', 0.04, B.x0 + 0.14, fz - 0.05);
+  place('WBA_Character_Snowman', 0.1, B.x1 - 0.06, fz - 0.01, -0.4);
+  place('WBA_Prop_GiftBox_02', 0.028, B.x1 - 0.12, fz + 0.035, 0.2);
+  place('WBA_Prop_CandyCane', 0.06, B.x1 - 0.13, fz - 0.04, 0.5);
+  place('WBA_Character_Reindeer', 0.085, B.x0 + 0.05, B.zb + 0.1, 0.5);
+  place('WBA_Character_Elf', 0.065, B.x0 + 0.085, B.zb + 0.2, 0.3);
+  place('WBA_Character_Santa', 0.095, B.x1 - 0.06, B.zb + 0.12, -0.5);
+  place('WBA_Character_Gingerbread', 0.05, B.x1 - 0.07, B.zb + 0.24, -0.3);
+  // the train: a shelf along the back wall above the track holes, tunnels in both side walls
+  const tz = B.zb + 0.024, ty = B.y0 + 0.17;
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(W, 0.008, 0.044), new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.6 }));
+  shelf.position.set(mid.x, ty - 0.004, tz); shelf.castShadow = shelf.receiveShadow = true; group.add(shelf);
+  const snow = new THREE.Mesh(new THREE.BoxGeometry(W, 0.002, 0.044), new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.9 }));
+  snow.position.set(mid.x, ty + 0.001, tz); group.add(snow);
+  for (const dz of [-0.008, 0.008]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(W, 0.003, 0.002), steel); rail.position.set(mid.x, ty + 0.0045, tz + dz); group.add(rail);
+  }
+  const tieMat = new THREE.MeshStandardMaterial({ color: 0x4a2f1c, roughness: 0.9 });
+  for (let x = B.x0 + 0.006; x < B.x1; x += 0.016) { const tie = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.003, 0.026), tieMat); tie.position.set(x, ty + 0.0025, tz); group.add(tie); }
+  for (const sx of [B.x0 + 0.001, B.x1 - 0.001]) {
+    const portal = new THREE.Group();
+    const dark = new THREE.MeshBasicMaterial({ color: 0x020202 });
+    const box = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.035), dark); box.position.y = 0.0175;
+    const arch = new THREE.Mesh(new THREE.CircleGeometry(0.02, 20, 0, Math.PI), dark); arch.position.y = 0.035;
+    const stone = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 6, 20, Math.PI), new THREE.MeshStandardMaterial({ color: 0x8a8580, roughness: 0.9 }));
+    stone.position.y = 0.035;
+    portal.add(box, arch, stone);
+    portal.position.set(sx, ty, tz); portal.rotation.y = sx < mid.x ? Math.PI / 2 : -Math.PI / 2; group.add(portal);
+  }
+  const train = prop(root, 'WBA_Vehicle_Train', 0.042);
+  if (!train) return;
+  const sz = train.userData.size;
+  train.rotation.y = sz.z > sz.x ? -Math.PI / 2 : Math.PI;   // engine first, heading right
+  const len = Math.max(sz.x, sz.z);
+  train.position.set(B.x0 - len, ty + 0.004, tz); group.add(train);
+  const span = W + 2 * len + 0.25;   // a short wait out of sight between runs
+  trainTick = (t) => { train.position.x = B.x0 - len / 2 - 0.02 + ((t * 0.06) % span); };
+}
+
+// ---------- falling snow (an option, made for the Christmas look) ----------
+let snow = null;
+function setSnow(on) {
+  if (!!snow === !!on) return;
+  if (!on) { inside.remove(snow); snow.geometry.dispose(); snow.material.dispose(); snow = null; return; }
+  const n = 900, pos = new Float32Array(n * 3), sp = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = B.x0 + Math.random() * W; pos[i * 3 + 1] = B.y0 + Math.random() * H; pos[i * 3 + 2] = B.zb + Math.random() * D;
+    sp[i] = 0.012 + Math.random() * 0.02;
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  snow = new THREE.Points(geo, new THREE.PointsMaterial({ map: glowTex, color: 0xffffff, size: 0.012, transparent: true, opacity: 0.95, depthWrite: false }));
+  snow.userData.sp = sp; inside.add(snow);
+}
+function snowTick(t, dt) {
+  if (!snow) return;
+  const p = snow.geometry.attributes.position.array, sp = snow.userData.sp;
+  for (let i = 0; i < sp.length; i++) {
+    p[i * 3 + 1] -= sp[i] * dt;
+    p[i * 3] += Math.sin(t * 0.9 + i) * 0.004 * dt;
+    if (p[i * 3 + 1] < B.y0 + 0.002) { p[i * 3 + 1] = B.y1 - 0.005; p[i * 3] = B.x0 + Math.random() * W; }
+  }
+  snow.geometry.attributes.position.needsUpdate = true;
+}
+
 function setLights(style) {
   if (!LIGHT_SHOWS[style]) style = 'bubbler';
   if (style === fxStyle) return;
-  fxStyle = style; fxTick = null;
+  fxStyle = style; fxTick = null; trainTick = null;
+  $('credit').textContent = cab.credit;
   fx.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   fx.clear();
   LIGHT_SHOWS[style]();
@@ -608,6 +708,7 @@ function applyLook(l) {
   Object.assign(look, l);
   if (!look.follow) camFocusTarget = 0;
   setLights(l.lights);
+  setSnow(!!l.snow);
 }
 const t0 = performance.now();
 let intro = 0;
@@ -818,6 +919,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000); lastFrame = now;
   if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
   if (fxTick) fxTick(now / 1000, dt);
+  snowTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
   poseArm();
   if (carrying) heldFollow();
