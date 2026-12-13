@@ -7,6 +7,7 @@ restarts (updates, reboots, settings changes), so the TV never shows Linux text.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
@@ -18,7 +19,8 @@ from . import idlescreen
 BG = (14, 33, 37)  # one flat colour: the boot logo's border is filled with the top-left pixel
 
 
-def render(w: int = 1280, h: int = 720, message: str = "", steps: list | None = None, progress: float | None = None) -> Image.Image:
+def render(w: int = 1280, h: int = 720, message: str = "", steps: list | None = None, progress: float | None = None,
+           subtitle: str = "Music and Video") -> Image.Image:
     img = Image.new("RGB", (w, h), BG)
     s = h / 720
     glow = Image.new("L", (w, h), 0)
@@ -36,7 +38,7 @@ def render(w: int = 1280, h: int = 720, message: str = "", steps: list | None = 
     except OSError:
         pass
     d.text((w // 2, int(h * ty)), "SpaCast", font=idlescreen.font(int((64 if up else 76) * s), True), fill=idlescreen.WHITE, anchor="mm")
-    d.text((w // 2, int(h * sy)), "Music and Video", font=idlescreen.font(int((26 if up else 30) * s)), fill=idlescreen.TEAL, anchor="mm")
+    d.text((w // 2, int(h * sy)), subtitle, font=idlescreen.font(int((26 if up else 30) * s)), fill=idlescreen.TEAL, anchor="mm")
     if progress is not None:
         bw, bh, y = int(460 * s), max(4, int(6 * s)), int(h * by)
         d.rounded_rectangle([w // 2 - bw // 2, y, w // 2 + bw // 2, y + bh], radius=bh // 2, fill=(32, 58, 62))
@@ -53,9 +55,9 @@ def render(w: int = 1280, h: int = 720, message: str = "", steps: list | None = 
         y0 = int(h * by) + int(26 * s)
         for i, (state, text) in enumerate(steps):
             x, y = x0 + (i // per) * col_w, y0 + (i % per) * line_h
-            mark, colour = {"ok": ("✓", idlescreen.TEAL), "wait": ("○", idlescreen.MUTED), "warn": ("!", (232, 180, 90)), "off": ("–", (90, 110, 110))}[state]
+            mark, colour = {"ok": ("✓", idlescreen.TEAL), "wait": ("○", idlescreen.MUTED), "warn": ("!", (232, 180, 90)), "off": ("–", (90, 110, 110)), "info": ("•", idlescreen.TEAL)}[state]
             d.text((x, y), mark, font=f, fill=colour)
-            d.text((x + int(24 * s), y), text, font=f, fill=idlescreen.WHITE if state == "ok" else idlescreen.MUTED)
+            d.text((x + int(24 * s), y), text, font=f, fill=idlescreen.WHITE if state in ("ok", "info") else idlescreen.MUTED)
     elif message:
         d.text((w // 2, int(h * .88)), message, font=idlescreen.font(int(24 * s)), fill=idlescreen.MUTED, anchor="mm")
     return img
@@ -154,6 +156,70 @@ def _enabled(unit: str) -> bool:
         return subprocess.run(["systemctl", "is-enabled", "--quiet", unit], timeout=4).returncode == 0
     except Exception:
         return False
+
+
+UPDATE_STATUS = Path("/run/spacast-update.json")
+
+
+def update_status(path: Path | None = None) -> dict | None:
+    """What update.sh / install.sh --update are doing right now, or None when no update is running.
+    A file older than 30 minutes is a leftover from an update that died: ignore it."""
+    f = path or UPDATE_STATUS
+    try:
+        if time.time() - f.stat().st_mtime > 1800:
+            return None
+        import json
+
+        return json.loads(f.read_text() or "{}")
+    except (OSError, ValueError):
+        return None
+
+
+def system_stats() -> dict:
+    """CPU temperature, load and free memory for the update screen."""
+    import os
+
+    out: dict = {}
+    try:
+        out["temp"] = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000
+    except (OSError, ValueError):
+        out["temp"] = None
+    try:
+        out["load"] = os.getloadavg()[0]
+    except OSError:
+        out["load"] = None
+    try:
+        info = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
+        out["mem_mb"] = int(info["MemAvailable"].split()[0]) // 1024
+    except (OSError, KeyError, ValueError):
+        out["mem_mb"] = None
+    return out
+
+
+def _clip(text: str, n: int = 30) -> str:
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def update_steps(st: dict, stats: dict, now: float | None = None) -> tuple[list, float]:
+    """The update screen: what's happening (left) and how the Pi is coping (right)."""
+    now = now or time.time()
+    n, total = int(st.get("n") or 0), max(1, int(st.get("total") or 1))
+    progress = max(0.03, min(0.97, n / total)) if n else 0.03
+    spent = max(0, int(now - float(st.get("started") or now)))
+    frm, to = st.get("from") or "", st.get("to") or ""
+    left = [
+        ("ok", f"Version {frm} → {to}" if frm and to else (f"From version {frm}" if frm else "Checking for changes")),
+        ("ok" if st.get("changes") else "wait",
+         f"{st['changes']} change{'s' if st['changes'] != 1 else ''} to apply" if st.get("changes") else "Downloading"),
+        ("wait", _clip(f"Now: {re.sub(r'\s*\(.*?\)', '', st.get('step') or 'Starting')}", 25) + (f" ({n}/{total})" if n else "")),
+    ]
+    t, ld, mem = stats.get("temp"), stats.get("load"), stats.get("mem_mb")
+    right = [
+        ("info", f"Time {spent // 60}:{spent % 60:02d}"),
+        ("warn" if t and t >= 75 else "info", f"CPU {t:.0f}°C · load {ld:.1f}" if t is not None and ld is not None else "CPU –"),
+        ("warn" if mem is not None and mem < 80 else "info", f"Free memory {mem} MB" if mem is not None else "Free memory –"),
+    ]
+    return left + right, progress
 
 
 def boot_steps(elapsed: float, state: dict | None = None) -> tuple[list, float, bool]:

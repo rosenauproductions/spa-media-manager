@@ -367,6 +367,8 @@ class Player:
         are up. Any later start (update, settings change): a moment of the plain splash."""
         size = self.screen_size() or "1920x1080"
         w, h = (int(x) for x in size.split("x"))
+        if splash.update_status():
+            return  # restarted by an update: the run loop shows the update screen
         if BOOT_DONE.exists() or splash._uptime() > 300:
             self.show_splash(splash.render(w, h, "Starting…"))
             return
@@ -388,6 +390,28 @@ class Player:
         except OSError:
             pass
         time.sleep(1.5)
+
+    def update_screen(self) -> bool:
+        """While an update runs: logo, progress, the step it's on and how the Pi is doing.
+        Returns True if it was shown (the caller then picks up where the schedule is now)."""
+        if not splash.update_status():
+            return False
+        log.info("update running: showing the update screen")
+        self.clear_overlay()
+        self.idle_sig = "update"  # the now-playing overlay steps aside too
+        self.nowplaying.hide()
+        size = self.screen_size() or "1920x1080"
+        w, h = (int(x) for x in size.split("x"))
+        while not self.stopping:
+            st = splash.update_status()
+            if st is None:
+                break
+            steps, prog = splash.update_steps(st, splash.system_stats())
+            self.show_splash(splash.render(w, h, steps=steps, progress=prog,
+                                           subtitle="Updating… keep it plugged in"))
+            time.sleep(2)
+        self.idle_sig = ""
+        return True
 
     # --- FPS meter ---
     def prop(self, name: str):
@@ -504,12 +528,23 @@ class Player:
         limit = seconds if seconds else MAX_VIDEO_SECONDS
         started = time.time()
         # The picture is re-set up for each video; put the overlays back the moment it's ready.
-        m.wait_event({"playback-restart", "video-reconfig"}, 4)
+        ev = m.wait_event({"playback-restart", "video-reconfig", "end-file"}, 4)
+        if ev and ev.get("event") == "end-file":
+            return "error" if ev.get("reason") == "error" else "done"
         self.overlay_sig = ""
         self.update_overlay(force=True)
         self.nowplaying.redraw()
         self.stats_base = None
+        idle_seen = 0
         while True:
+            if splash.update_status():
+                return "changed"
+            # mpv has nothing loaded (a lost end-file, or the screen dropped out): move on, don't sit
+            # on a stale picture forever
+            idle_seen = idle_seen + 1 if self.prop("idle-active") is True else 0
+            if idle_seen >= 3:
+                log.warning("mpv went idle during %s; moving on", item["name"])
+                return "error"
             self.announce()
             self.update_overlay()
             if not is_image:
@@ -545,6 +580,8 @@ class Player:
         while not self.stopping:
             try:
                 self.ensure_mpv()
+                if self.update_screen():
+                    continue
                 plan = self.plan()
                 sig = self.plan_signature()
                 items = [i for i in plan["items"] if failures.get(i["id"], 0) < 3]
@@ -552,7 +589,7 @@ class Player:
                     self.idle_screen(plan["label"])
                     for _ in range(5):
                         time.sleep(1)
-                        if self.plan_signature() != sig:
+                        if self.plan_signature() != sig or splash.update_status():
                             break
                     continue
                 self.idle_sig = ""

@@ -7,13 +7,38 @@ set -euo pipefail
 
 APP="$(cd "$(dirname "$0")" && pwd)"
 MODE=${1:-install}
+MODE=${MODE#--}  # update.sh passes --update
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo: sudo ./install.sh"; exit 1; }
 
 if [ -f /etc/spa-media-manager.env ]; then . /etc/spa-media-manager.env; fi
 SPA_USER=${SPA_USER:-${SUDO_USER:-$(stat -c %U "$APP")}}
 SPA_DATA=${SPA_DATA:-/var/lib/spa-media-manager}
 STREAM_PORT=8000
-say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+# During updates the TV shows an update screen fed by this file (see update.sh, spa/splash.py).
+UPDATE_STATUS=/run/spacast-update.json
+STEP_N=0
+STEP_TOTAL=$(cat "$SPA_DATA/state/update-steps" 2>/dev/null || grep -cE '^\s*say "' "$0" || echo 10)
+update_status() {  # update_status KEY=VALUE...  (merged into the file; no-op when no update runs)
+  [ "$MODE" = update ] && [ -f "$UPDATE_STATUS" ] || return 0
+  python3 - "$UPDATE_STATUS" "$@" <<'PY' 2>/dev/null || true
+import json, sys
+f = sys.argv[1]
+try:
+    d = json.load(open(f))
+except Exception:
+    d = {}
+for kv in sys.argv[2:]:
+    k, v = kv.split("=", 1)
+    d[k] = int(v) if v.isdigit() else v
+json.dump(d, open(f, "w"))
+PY
+}
+say() {
+  printf '\n\033[1;36m==> %s\033[0m\n' "$*"
+  STEP_N=$((STEP_N + 1))
+  update_status "step=$*" "n=$STEP_N" "total=$STEP_TOTAL"
+}
+if [ "$MODE" = update ]; then trap 'rm -f "$UPDATE_STATUS"' EXIT; fi
 render() {  # render TEMPLATE DEST
   sed -e "s|@USER@|$SPA_USER|g" -e "s|@APP@|$APP|g" -e "s|@DATA@|$SPA_DATA|g" \
       -e "s|@STREAM_PORT@|$STREAM_PORT|g" "$1" > "$2"
@@ -353,7 +378,7 @@ systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 systemctl restart spa-web.service
 # Restarting the screen player blanks the TV for a few seconds: on updates, only when screen code changed.
 if [ "$MODE" = update ] && [ -n "${SPA_CHANGED:-}" ] && \
-   ! echo "$SPA_CHANGED" | grep -qE 'spa/(player|nowplaying|idlescreen|library|config|sysinfo|media_tools|artwork|music|spotify)\.py|system/spa-player'; then
+   ! echo "$SPA_CHANGED" | grep -qE 'spa/(player|nowplaying|idlescreen|splash|library|config|sysinfo|media_tools|artwork|music|spotify)\.py|system/spa-player'; then
   echo "Screen player not restarted (no screen changes in this update)."
 else
   [ "$MODE" = update ] && echo "Updating SpaCast…" > /run/spacast-splash
@@ -365,6 +390,7 @@ for s in spa-remote spa-remote-quick; do systemctl is-enabled --quiet $s 2>/dev/
 
 IP=$(hostname -I | awk '{print $1}')
 say "Done!"
+[ "$MODE" = update ] && echo "$STEP_N" > "$SPA_DATA/state/update-steps" 2>/dev/null || true
 echo "Open  http://$(hostname).local  or  http://${IP:-<pi-address>}  on your phone or computer."
 echo "First visit: create your admin account."
 echo "No Wi-Fi? Join the '$(python3 -c "import json;print(json.load(open('$SPA_DATA/settings.json')).get('hotspot',{}).get('ssid','SpaCast'))" 2>/dev/null || echo SpaCast)' network and open http://10.42.0.1"

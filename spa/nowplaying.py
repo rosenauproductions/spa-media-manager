@@ -501,7 +501,7 @@ class Overlay:
         """One step. Returns how long to sleep."""
         s = settings()
         sig = json_sig(s)
-        if not s["enabled"] or getattr(self.player, "idle_sig", "") == "blank":
+        if not s["enabled"] or getattr(self.player, "idle_sig", "") in ("blank", "update"):
             self.hide()
             self.song_id, self.renderer = None, None
             return 1.0
