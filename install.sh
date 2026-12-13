@@ -184,7 +184,14 @@ fi
 render "$APP/system/mpd.conf" /etc/mpd.conf
 systemctl disable --now mpd.socket >/dev/null 2>&1 || true
 systemctl enable mpd.service >/dev/null 2>&1
-systemctl restart mpd.service
+if ! systemctl restart mpd.service; then
+  sleep 3
+  systemctl reset-failed mpd.service 2>/dev/null || true
+  if ! systemctl restart mpd.service; then
+    echo "Music player (MPD) didn't start. Its last messages:"
+    journalctl -u mpd.service -n 15 --no-pager -o cat || true
+  fi
+fi
 
 # Spotify settings
 SPOT_DIR="$SPA_DATA/spotify"
