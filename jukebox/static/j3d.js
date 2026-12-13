@@ -17,8 +17,9 @@ const CABINETS = {
     credit: '“Wurlitzer Jukebox 412” by Osho (sketchfab.com/Crysis007-94), CC BY 4.0',
     clipZ: 0.762,                                           // cut the model's own interior behind the glass
     box: { x0: -0.135, x1: 0.515, y0: 0.252, y1: 0.556, zf: 0.762, zb: 0.29 },
-    book: { x0: -0.12, x1: 0.50, y0: -0.105, y1: 0.152, z: 0.95, back: 0.855 },   // a case built onto the cabinet front, over the selector keys
-    view: { x: 0.19, y: 0.2, z: 0.8, halfH: 0.4, elev: 0 },     // window + selection cards
+    // the sloped title strip under the window: four card windows split by chrome posts
+    strip: { x0: -0.03, x1: 0.443, y0: 0.174, y1: 0.217, post: 0.012, normal: [0, 0.69, 0.72], z: (y) => 0.813 - 0.933 * (y - 0.2) },
+    view: { x: 0.19, y: 0.315, z: 0.78, halfH: 0.26, elev: 0 },     // window + title strip
     close: { x: 0.19, y: 0.34, z: 0.6, halfH: 0.2, elev: 0.3, yaw: 0 },   // while the arm works: look down into the box
     nocards: { x: 0.19, y: 0.38, z: 0.72, halfH: 0.18, elev: 0 },     // card mode off: just the window
     nameplate: { x: 0.19, y: 0.521, z: 0.781, w: 0.2, h: 0.042 },
@@ -758,7 +759,7 @@ function swapTo(albumId) {
 
 // ---------- camera: stays put; moves closer while the arm works only if the owner turns that on ----------
 let camFocus = 0, camFocusTarget = 0, cardsOn = true;
-const look = { tilt: 10, side: 0, zoom: 1, follow: false, quality: 'auto' };   // the owner sets these from a phone
+const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
 function focus(on) { camFocusTarget = on && look.follow ? 1 : 0; }
 function applyLook(l) {
   if (!l) return;
@@ -769,12 +770,12 @@ function applyLook(l) {
   setQualityPick(l.quality || 'auto');
 }
 const t0 = performance.now();
-let intro = 0;
+let intro = 1;   // no fly-in at start
 function placeCamera(now, dt) {
   camFocus += (camFocusTarget - camFocus) * Math.min(1, dt * 1.6);
   intro = Math.min(1, intro + dt / 3.5);
   const base = cardsOn ? cab.view : cab.nocards, k = ease(camFocus), D2R = Math.PI / 180;
-  const a = { ...base, elev: base.elev + look.tilt * D2R, yaw: (base.yaw || 0) + look.side * D2R, halfH: base.halfH / look.zoom };
+  const a = { ...base, y: base.y + (look.lift || 0), elev: base.elev + look.tilt * D2R, yaw: (base.yaw || 0) + look.side * D2R, halfH: base.halfH / look.zoom };
   const b = { ...cab.close, elev: cab.close.elev + look.tilt * 0.5 * D2R, yaw: (cab.close.yaw || 0) + look.side * D2R, halfH: cab.close.halfH / look.zoom };
   const tx = a.x + (b.x - a.x) * k, ty = a.y + (b.y - a.y) * k, tz = a.z + (b.z - a.z) * k;
   const halfH = a.halfH + (b.halfH - a.halfH) * k;
@@ -782,49 +783,72 @@ function placeCamera(now, dt) {
   const t = (now - t0) / 1000;
   const sway = 1 - k * 0.6;
   const e = a.elev + (b.elev - a.elev) * k, yw = (a.yaw || 0) + ((b.yaw || 0) - (a.yaw || 0)) * k;
-  camera.position.set(tx + Math.sin(yw) * Math.cos(e) * dist + Math.sin(t * 0.11) * 0.07 * sway,
-    ty + Math.sin(e) * dist + Math.sin(t * 0.07) * 0.035 * sway, tz + Math.cos(yw) * Math.cos(e) * dist);
+  const sw = look.sway ? 1 : 0;   // the camera stays still unless the owner asks for a slow drift
+  camera.position.set(tx + Math.sin(yw) * Math.cos(e) * dist + Math.sin(t * 0.11) * 0.07 * sway * sw,
+    ty + Math.sin(e) * dist + Math.sin(t * 0.07) * 0.035 * sway * sw, tz + Math.cos(yw) * Math.cos(e) * dist);
   camera.lookAt(tx, ty, tz - 0.1 * (1 - k));
 }
 
-// ---------- the selection book (title cards that flip) ----------
-const BK = cab.book;
-const PW = (BK.x1 - BK.x0) / 2, PH = BK.y1 - BK.y0;
+// ---------- the title strip: the cabinet's own flip cards under the window ----------
+// Four windows on the sloped strip. A page of 10 songs is spread 2 + 3 + 3 + 2; the outer windows
+// also carry the category and the page number. Turning a page flips each card over, one after another.
+const ST = cab.strip;
+const SLOPE = Math.atan2(ST.normal[1], ST.normal[2]);          // the strip leans back this much
+const SLANT = (ST.y1 - ST.y0) / Math.cos(SLOPE);               // card height along the slope
+const WIN_W = (ST.x1 - ST.x0 - ST.post * 3) / 4;
+const CARD_W = 512, CARD_H = Math.round(512 * SLANT / WIN_W);
+const GROUPS = [[0, 2], [2, 5], [5, 8], [8, 10]];               // which of the 10 cards each window shows
 const book = new THREE.Group(); scene.add(book);
-const bezel = new THREE.Mesh(new THREE.BoxGeometry(PW * 2 + 0.03, PH + 0.03, 0.016), new THREE.MeshStandardMaterial({ color: 0xc9ced4, metalness: 0.95, roughness: 0.18 }));
-bezel.position.set((BK.x0 + BK.x1) / 2, (BK.y0 + BK.y1) / 2, BK.z - 0.006); book.add(bezel);
-// the case's sides reach back to the cabinet, so the cards sit on the jukebox instead of floating in front
-const caseD = BK.z - 0.014 - BK.back;
-const caseBox = new THREE.Mesh(new THREE.BoxGeometry(PW * 2 + 0.03, PH + 0.03, caseD),
-  new THREE.MeshStandardMaterial({ color: 0x3a0f0b, metalness: 0.2, roughness: 0.45 }));
-caseBox.position.set((BK.x0 + BK.x1) / 2, (BK.y0 + BK.y1) / 2, BK.back + caseD / 2); book.add(caseBox);
-const PAGE_W = 1024, PAGE_H = Math.round(1024 * PH / PW);
 let selection = null, cardSel = -1;
-function drawPage(g, cards, side, sel) {
-  g.fillStyle = '#efe4c8'; g.fillRect(0, 0, PAGE_W, PAGE_H);
-  const head = 70;
-  g.fillStyle = '#7a1c14'; g.fillRect(0, 0, PAGE_W, head);
-  g.fillStyle = '#f7e9c6'; g.font = '600 38px "Space Grotesk", Roboto, sans-serif'; g.textBaseline = 'middle';
-  if (sel) {
-    const text = side === 0 ? sel.name.toUpperCase() : `PAGE ${sel.page + 1} OF ${sel.pages}`;
-    g.textAlign = side === 0 ? 'left' : 'right';
-    g.fillText(text, side === 0 ? 28 : PAGE_W - 28, head / 2 + 2);
+function cardCanvas() { const c = document.createElement('canvas'); c.width = CARD_W; c.height = CARD_H; return c; }
+function cardTex(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
+const wins = GROUPS.map((range, w) => {
+  const cy = (ST.y0 + ST.y1) / 2, n = ST.normal;
+  const pivot = new THREE.Group();
+  pivot.position.set(ST.x0 + WIN_W / 2 + w * (WIN_W + ST.post), cy, ST.z(cy));
+  pivot.position.addScaledVector(new THREE.Vector3(0, n[1], n[2]), 0.003);
+  pivot.rotation.x = -SLOPE;
+  const flip = new THREE.Group(); pivot.add(flip);
+  const front = { c: cardCanvas() }, back = { c: cardCanvas() };
+  front.t = cardTex(front.c); back.t = cardTex(back.c);
+  const geo = new THREE.PlaneGeometry(WIN_W, SLANT);
+  const fm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: front.t }));
+  const bm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: back.t }));
+  bm.rotation.x = Math.PI; bm.position.z = -0.0004;
+  flip.add(fm, bm); book.add(pivot);
+  return { range, w, flip, front, back };
+});
+function drawCard(g, win, sel) {
+  const [a, b] = win.range, rows = b - a, W = CARD_W, H = CARD_H;
+  g.fillStyle = '#f3ead2'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#b3241a'; g.fillRect(0, 0, W, 6); g.fillRect(0, H - 6, W, 6);
+  let top = 10;
+  if (rows === 2) {   // the outer windows: category name or page number on a red band
+    const band = Math.round(H / 4);
+    g.fillStyle = '#7a1c14'; g.fillRect(0, 6, W, band);
+    g.fillStyle = '#f7e9c6'; g.font = `700 ${Math.round(band * 0.56)}px "Space Grotesk", Roboto, sans-serif`;
+    g.textBaseline = 'middle'; g.textAlign = 'center';
+    const text = !sel ? '' : win.w === 0 ? sel.name.toUpperCase() : `PAGE ${sel.page + 1} / ${sel.pages}`;
+    g.fillText(clip(g, text, W - 24), W / 2, 6 + band / 2 + 1);
+    top = 6 + band + 4;
   }
-  const rows = 5, rh = (PAGE_H - head - 16) / rows;
+  const rh = (H - top - 10) / Math.max(rows, 3) * (rows === 2 ? 1.5 : 1);
   for (let r = 0; r < rows; r++) {
-    const idx = side * 5 + r, c = cards[idx], y = head + 8 + r * rh;
-    g.fillStyle = idx === cardSel ? '#ffd27a' : '#fbf5e6';
-    g.fillRect(14, y + 6, PAGE_W - 28, rh - 12);
-    g.fillStyle = '#b3241a'; g.fillRect(14, y + 6, PAGE_W - 28, 5); g.fillRect(14, y + rh - 11, PAGE_W - 28, 5);
-    g.fillStyle = '#1b1b1b'; g.beginPath(); g.arc(70, y + rh / 2, 36, 0, Math.PI * 2); g.fill();
-    g.fillStyle = '#f2a541'; g.textAlign = 'center'; g.font = '700 40px "Space Grotesk", Roboto, sans-serif';
-    g.fillText(String(idx + 1), 70, y + rh / 2 + 2);
+    const idx = a + r, c = sel && sel.cards[idx], y = top + r * rh;
+    if (idx === cardSel) { g.fillStyle = '#ffd27a'; g.fillRect(4, y + 2, W - 8, rh - 4); }
+    if (r) { g.fillStyle = '#d9b9a0'; g.fillRect(16, y, W - 32, 2); }
+    const cx = 34, cyy = y + rh / 2, rad = Math.min(26, rh * 0.36);
+    g.fillStyle = '#1b1b1b'; g.beginPath(); g.arc(cx, cyy, rad, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#f2a541'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `700 ${Math.round(rad * 1.15)}px "Space Grotesk", Roboto, sans-serif`;
+    g.fillText(String(idx + 1), cx, cyy + 1);
     if (!c) continue;
     g.textAlign = 'left'; g.fillStyle = '#1b1b1b';
-    g.font = '700 40px "Space Grotesk", Roboto, sans-serif';
-    g.fillText(clip(g, c.song.title, PAGE_W - 160), 128, y + rh / 2 - 18);
-    g.fillStyle = '#5d4a3a'; g.font = '500 30px "Space Grotesk", Roboto, sans-serif';
-    g.fillText(clip(g, [c.song.artist, c.song.album].filter(Boolean).join(' · '), PAGE_W - 160), 128, y + rh / 2 + 24);
+    const tf = Math.round(Math.min(44, rh * 0.42));
+    g.font = `700 ${tf}px "Space Grotesk", Roboto, sans-serif`;
+    g.fillText(clip(g, c.song.title, W - 82), 70, cyy - tf * 0.45);
+    g.fillStyle = '#6a4a3a'; g.font = `500 ${Math.round(tf * 0.72)}px "Space Grotesk", Roboto, sans-serif`;
+    g.fillText(clip(g, c.song.artist || '', W - 82), 70, cyy + tf * 0.55);
   }
 }
 function clip(g, text, w) {
@@ -833,63 +857,30 @@ function clip(g, text, w) {
   while (text.length > 1 && g.measureText(text + '…').width > w) text = text.slice(0, -1);
   return text + '…';
 }
-function pageCanvas() { const c = document.createElement('canvas'); c.width = PAGE_W; c.height = PAGE_H; return c; }
-function pageMesh(tex) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH), new THREE.MeshBasicMaterial({ map: tex }));
-  return m;
-}
-const pages = [0, 1].map(() => { const c = pageCanvas(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return { c, t }; });
-const left = pageMesh(pages[0].t), right = pageMesh(pages[1].t);
-left.position.set(BK.x0 + PW / 2, BK.y0 + PH / 2, BK.z + 0.003);
-right.position.set(BK.x0 + PW * 1.5, BK.y0 + PH / 2, BK.z + 0.003);
-book.add(left, right);
-paint(pages[0], [], 0, { name: 'Loading songs…', page: 0, pages: 1 }); paint(pages[1], [], 1, null);
-const spineLine = new THREE.Mesh(new THREE.BoxGeometry(0.006, PH, 0.006), steel);
-spineLine.position.set(BK.x0 + PW, BK.y0 + PH / 2, BK.z + 0.006); book.add(spineLine);
-// the turning leaf: pivots on the spine, front = old page, back = new page
-const leafPivot = new THREE.Group(); leafPivot.position.set(BK.x0 + PW, BK.y0 + PH / 2, BK.z + 0.008); book.add(leafPivot);
-const leafA = { c: pageCanvas() }, leafB = { c: pageCanvas() };
-leafA.t = new THREE.CanvasTexture(leafA.c); leafB.t = new THREE.CanvasTexture(leafB.c);
-leafA.t.colorSpace = leafB.t.colorSpace = THREE.SRGBColorSpace;
-const leafFront = pageMesh(leafA.t), leafBack = pageMesh(leafB.t);
-leafFront.position.x = PW / 2; leafBack.position.x = PW / 2; leafBack.rotation.y = Math.PI; leafBack.position.z = -0.0005;
-const leaf = new THREE.Group(); leaf.add(leafFront, leafBack); leafPivot.add(leaf); leaf.visible = false;
-// a glass sheet over the cards
-const bookGlass = new THREE.Mesh(new THREE.PlaneGeometry(PW * 2, PH), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, roughness: 0.05, metalness: 0, clearcoat: 1 }));
-bookGlass.position.set(BK.x0 + PW, BK.y0 + PH / 2, BK.z + 0.014); book.add(bookGlass);
-
-function paint(target, cards, side, sel) { drawPage(target.c.getContext('2d'), cards, side, sel); target.t.needsUpdate = true; }
+function paint(target, win, sel) { drawCard(target.c.getContext('2d'), win, sel); target.t.needsUpdate = true; }
 let flipping = false;
 async function showSelection(sel, dir) {
   const old = selection;
   selection = sel;
-  const cards = sel.cards;
-  if (!old || flipping) {
-    paint(pages[0], cards, 0, sel); paint(pages[1], cards, 1, sel); return;
-  }
+  if (!old || flipping || !dir) { wins.forEach((w) => paint(w.front, w, sel)); return; }
   flipping = true;
-  const fwd = dir >= 0;
-  if (fwd) {
-    // the right page lifts and turns left: its front is the old right page, its back the new left page
-    paint(leafA, old.cards, 1, old); paint(leafB, cards, 0, sel); paint(pages[1], cards, 1, sel);
-    leafFront.position.x = PW / 2; leafBack.position.x = PW / 2; leaf.rotation.y = 0;
-  } else {
-    paint(leafA, old.cards, 0, old); paint(leafB, cards, 1, sel); paint(pages[0], cards, 0, sel);
-    leafFront.position.x = -PW / 2; leafBack.position.x = -PW / 2; leaf.rotation.y = 0;
-  }
-  leaf.visible = true;
-  await tween(650, (k) => { leaf.rotation.y = (fwd ? -1 : 1) * Math.PI * k; leaf.position.z = Math.sin(k * Math.PI) * 0.008; });
-  leaf.visible = false;
-  if (fwd) paint(pages[0], cards, 0, sel); else paint(pages[1], cards, 1, sel);
+  const sign = dir >= 0 ? 1 : -1;
+  await Promise.all(wins.map(async (w, i) => {
+    paint(w.back, w, sel);
+    await new Promise((r) => setTimeout(r, i * 90));
+    await tween(520, (k) => { w.flip.rotation.x = sign * Math.PI * k; });
+    paint(w.front, w, sel); w.flip.rotation.x = 0;
+  }));
   flipping = false;
 }
+wins.forEach((w) => paint(w.front, w, { name: 'Loading songs…', page: 0, pages: 1, cards: [] }));
 let selRetry = null;
 async function loadSelection(dir) {
   clearTimeout(selRetry);
   try { const s = await core.api('/api/selection'); await showSelection(s, dir); }
   catch (e) { selRetry = setTimeout(() => loadSelection(0), 5000); }   // the music source was slow: try again
 }
-function repaintCards() { if (selection) { paint(pages[0], selection.cards, 0, selection); paint(pages[1], selection.cards, 1, selection); } }
+function repaintCards() { if (selection) wins.forEach((w) => paint(w.front, w, selection)); }
 
 // ---------- the cabinet model ----------
 function loadCabinet() {

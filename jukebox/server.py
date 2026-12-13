@@ -338,9 +338,9 @@ def set_settings(body: dict = Body(...)):
         lk, out = body["look"] or {}, {}
         if lk.get("lights") in LIGHTS:
             out["lights"] = lk["lights"]
-        for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6)):
+        for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6), ("lift", -0.2, 0.2)):
             if k in lk:
-                out[k] = round(max(lo, min(hi, float(lk[k]))), 2)
+                out[k] = round(max(lo, min(hi, float(lk[k]))), 3)
         for k in ("follow", "snow"):
             if k in lk:
                 out[k] = bool(lk[k])

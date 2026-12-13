@@ -218,7 +218,7 @@
     $('cards-on').checked = s.cards !== false;
     const lk = s.look || {};
     $('lk-lights').value = lk.lights || 'bubbler'; $('lk-tilt').value = lk.tilt ?? 10; $('lk-side').value = lk.side ?? 0;
-    $('lk-zoom').value = lk.zoom ?? 1; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-snow').checked = !!lk.snow; lookLabels();
+    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-snow').checked = !!lk.snow; lookLabels();
     const cats = await api('/api/categories'), cs = $('cat'); cs.innerHTML = '';
     cats.forEach((c) => { const o = el('option', '', (c.kind === 'genre' ? 'Genre: ' : c.kind === 'playlist' ? 'Playlist: ' : '') + c.name); o.value = c.id; cs.appendChild(o); });
     cs.value = s.category;
@@ -249,16 +249,17 @@
   function lookLabels() {
     $('lk-tilt-v').textContent = $('lk-tilt').value + '°'; $('lk-side-v').textContent = $('lk-side').value + '°';
     $('lk-zoom-v').textContent = Math.round($('lk-zoom').value * 100) + '%';
+    const lf = +$('lk-lift').value; $('lk-lift-v').textContent = lf ? (lf > 0 ? 'up ' : 'down ') + Math.round(Math.abs(lf) * 500) : 'middle';
   }
   let lookTimer = null;
   function sendLook() {
     lookLabels(); clearTimeout(lookTimer);
     lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { lights: $('lk-lights').value, tilt: +$('lk-tilt').value,
-      side: +$('lk-side').value, zoom: +$('lk-zoom').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, quality: $('lk-quality').value } })), 250);
+      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, quality: $('lk-quality').value } })), 250);
   }
-  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-follow', 'lk-snow', 'lk-quality'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
+  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-lift', 'lk-follow', 'lk-snow', 'lk-quality'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
   $('lk-lights').addEventListener('change', () => { if ($('lk-lights').value === 'christmas') { $('lk-snow').checked = true; sendLook(); } });
-  document.querySelectorAll('.lk-pre').forEach((b) => b.onclick = () => { $('lk-tilt').value = b.dataset.t; $('lk-side').value = b.dataset.s; $('lk-zoom').value = b.dataset.z; sendLook(); });
+  document.querySelectorAll('.lk-pre').forEach((b) => b.onclick = () => { $('lk-tilt').value = b.dataset.t; $('lk-side').value = b.dataset.s; $('lk-zoom').value = b.dataset.z; $('lk-lift').value = 0; sendLook(); });
   $('pin-go').onclick = safe(async () => { await post('/api/admin/login', { pin: $('pin').value }); $('pin').value = ''; loadOwner(); });
   $('logout').onclick = safe(async () => { await post('/api/admin/logout'); loadOwner(); });
   const cmd = (c) => safe(async () => { await post('/api/admin/command', { cmd: c }); toast('Sent to the TV'); });
