@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -176,7 +176,18 @@ async def music_upload(files: list[UploadFile] = File(...)):
     saved = []
     dest_dir = config.MUSIC_DIR / "Uploads"
     dest_dir.mkdir(parents=True, exist_ok=True)
+    jobs = []
     for f in files:
+        if Path(f.filename or "").suffix.lower() == ".zip":
+            # A zip of folders (Artist/Album/Song): unpack in the background, keeping the folders.
+            tmp_dir = config.STATE_DIR / "zip-uploads"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            tmp = tmp_dir / f"{uuid.uuid4().hex}.zip"
+            with tmp.open("wb") as out:
+                while chunk := await f.read(1024 * 1024):
+                    out.write(chunk)
+            jobs.append(zipimport.start(tmp, Path(f.filename).name, MUSIC_EXT))
+            continue
         if Path(f.filename or "").suffix.lower() not in MUSIC_EXT:
             continue
         dest = media_tools.unique_path(dest_dir, f.filename)
@@ -184,10 +195,11 @@ async def music_upload(files: list[UploadFile] = File(...)):
             while chunk := await f.read(1024 * 1024):
                 out.write(chunk)
         saved.append(str(dest.relative_to(config.MUSIC_DIR)))
-    if not saved:
-        bad("No music files found (mp3, m4a, flac, ogg, opus, wav …)")
-    music.update_library()
-    return {"saved": saved}
+    if not saved and not jobs:
+        bad("No music files found (mp3, m4a, flac, ogg, opus, wav … or a .zip of them)")
+    if saved:
+        music.update_library()
+    return {"saved": saved, "zips": jobs}
 
 
 @app.post("/api/music/delete")

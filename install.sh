@@ -121,7 +121,7 @@ sudo -u "$SPA_USER" "$APP/.venv/bin/pip" install --quiet --upgrade -r "$APP/requ
 
 # ---------------------------------------------------------------- folders & user
 say "Folders and permissions"
-mkdir -p "$SPA_DATA"/{music/Uploads,music/YouTube,signage,thumbs,state,playlists,mpd} /etc/spa-media-manager
+mkdir -p "$SPA_DATA"/{music/Uploads,music/YouTube,signage,thumbs,state,playlists,mpd,tmp} /etc/spa-media-manager
 chown -R "$SPA_USER:$SPA_USER" "$SPA_DATA"
 chmod 750 "$SPA_DATA"
 usermod -aG audio,video,render,input,tty,systemd-journal "$SPA_USER"

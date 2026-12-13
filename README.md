@@ -33,7 +33,7 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 | Tab | What it does |
 | --- | --- |
 | **Music** | Now playing, play/pause/skip, volume, shuffle/repeat, the queue. |
-| **Library** | Upload songs, search, play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. |
+| **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. |
 | **Playlists** | Music playlists: play, shuffle, rename, remove songs. |
 | **Radio** | Internet radio and stream links. Tap to play, or add them to playlists. |
 | **Screen** | Videos and images: upload, download, enable/disable, date windows, per-item times, video playlists, schedules, "play now", skip, blank screen. |

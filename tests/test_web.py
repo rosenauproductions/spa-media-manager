@@ -60,3 +60,28 @@ def test_shortcuts_and_manifest():
     assert m["short_name"] == "SpaCast"
     assert "[InternetShortcut]" in c.get("/shortcut/windows").text
     assert "<plist" in c.get("/shortcut/mac").text
+
+
+def test_zip_upload_endpoint(monkeypatch):
+    import io
+    import time
+    import zipfile
+
+    from spa import music, youtube, zipimport
+
+    monkeypatch.setattr(music, "update_library", lambda: None)
+    monkeypatch.setattr(zipimport.music, "update_library", lambda: None)
+    c = client()
+    c.post("/api/login", json={"username": "chris", "password": "longpassword"}, headers=H)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Calm/Artist/Track 1.mp3", b"x" * 50)
+    r = c.post("/api/music/upload", files=[("files", ("calm.zip", buf.getvalue(), "application/zip"))], headers=H)
+    assert r.status_code == 200, r.text
+    job = r.json()["zips"][0]
+    for _ in range(100):
+        j = next(x for x in youtube.jobs() if x["id"] == job["id"])
+        if j["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done", j

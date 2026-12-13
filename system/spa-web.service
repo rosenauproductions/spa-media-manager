@@ -6,6 +6,8 @@ Wants=mpd.service
 [Service]
 User=@USER@
 EnvironmentFile=/etc/spa-media-manager.env
+# Big uploads (zips, videos) spool to the SD card, not the small RAM-backed /tmp.
+Environment=TMPDIR=@DATA@/tmp
 WorkingDirectory=@APP@
 ExecStart=@APP@/.venv/bin/python -m spa.web
 Restart=always

@@ -331,12 +331,15 @@ VIEWS.library = async (v) => {
   const selected_uris = () => [...selected];
   v.append(
     h("div", { class: "card" }, h("h2", {}, "Add music"),
-      dropZone("Tap to choose music files, or drop them here (mp3, m4a, flac, ogg, wav…)", "audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav",
+      dropZone("Tap to choose music files or a .zip of folders, or drop them here (mp3, m4a, flac, ogg, wav, zip…)", "audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav,.zip,application/zip",
         async (files) => {
           bar.style.display = "";
-          await act(() => upload("/api/music/upload", files, "files", bar.set), `Uploaded ${files.length} file(s)`).catch(() => {});
-          bar.style.display = "none"; setTimeout(load, 1500);
+          const zips = files.filter((f) => /\.zip$/i.test(f.name)).length;
+          await act(() => upload("/api/music/upload", files, "files", bar.set),
+            zips ? "Uploaded. Unpacking the zip now: progress shows below." : `Uploaded ${files.length} file(s)`).catch(() => {});
+          bar.style.display = "none"; setTimeout(load, 1500); loadJobs();
         }), bar,
+      h("p", { class: "small muted" }, "A zip keeps its folders (Artist / Album / songs). Songs already on SpaCast are skipped."),
       h("h3", {}, "YouTube audio"),
       h("div", { class: "row" }, h("div", { class: "grow" }, ytUrl),
         btn("Save to library", async () => {
@@ -398,7 +401,7 @@ VIEWS.library = async (v) => {
     const jobs = await api("/api/youtube/jobs").catch(() => []);
     jobsEl.innerHTML = "";
     jobs.slice(0, 5).forEach((j) => jobsEl.append(h("li", {}, h("span", { class: j.status === "error" ? "bad" : j.status === "done" ? "ok" : "" },
-      j.status === "running" ? "⏳" : j.status === "done" ? "✓" : "⚠"), h("div", { class: "t" }, h("div", {}, j.message), h("div", { class: "muted" }, j.url)))));
+      j.status === "running" ? "⏳" : j.status === "done" ? "✓" : "⚠"), h("div", { class: "t" }, h("div", {}, j.message), h("div", { class: "muted" }, j.kind === "zip" ? "🗜 " + j.url : j.url)))));
     if (jobs.some((j) => j.status === "running") && state.tab === "library") setTimeout(() => { loadJobs(); load(); }, 3000);
   }
   async function load() { items = await api("/api/music/library").catch(() => []); draw(); }
