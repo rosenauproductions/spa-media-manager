@@ -19,8 +19,8 @@ const CABINETS = {
     box: { x0: -0.135, x1: 0.515, y0: 0.252, y1: 0.556, zf: 0.762, zb: 0.29 },
     book: { x0: -0.13, x1: 0.51, y0: -0.095, y1: 0.205, z: 0.955 },   // in front of the coin slot
     view: { x: 0.19, y: 0.2, z: 0.8, halfH: 0.4, elev: 0 },     // window + selection cards
-    close: { x: 0.19, y: 0.35, z: 0.6, halfH: 0.19, elev: 0.32, yaw: 0.42 },   // while the arm works: look down into the box
-    nocards: { x: 0.19, y: 0.36, z: 0.72, halfH: 0.22, elev: 0.16 },     // card mode off: just the window
+    close: { x: 0.19, y: 0.34, z: 0.6, halfH: 0.2, elev: 0.3, yaw: 0 },   // while the arm works: look down into the box
+    nocards: { x: 0.19, y: 0.38, z: 0.72, halfH: 0.18, elev: 0 },     // card mode off: just the window
     nameplate: { x: 0.19, y: 0.521, z: 0.781, w: 0.2, h: 0.042 },
   },
 };
@@ -71,30 +71,52 @@ function canvasTex(w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
+// a fluted chrome back panel, mirror-chrome sides, a steel deck plate: like the inside of a real machine
 const backTex = canvasTex(1024, 512, (g, w, h) => {
-  const gr = g.createRadialGradient(w * 0.5, h * 0.35, 20, w * 0.5, h * 0.5, w * 0.7);
-  gr.addColorStop(0, '#2d5d8c'); gr.addColorStop(0.55, '#14273f'); gr.addColorStop(1, '#070b12');
-  g.fillStyle = gr; g.fillRect(0, 0, w, h);
-  g.globalAlpha = 0.12; g.strokeStyle = '#9fd0ff'; g.lineWidth = 2;
-  for (let i = 0; i < 24; i++) { g.beginPath(); g.arc(w / 2, h * 1.15, 120 + i * 34, Math.PI * 1.05, Math.PI * 1.95); g.stroke(); }
-  g.globalAlpha = 1;
+  g.fillStyle = '#15171c'; g.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 32) {        // vertical flutes
+    const gr = g.createLinearGradient(x, 0, x + 32, 0);
+    gr.addColorStop(0, '#0d0f13'); gr.addColorStop(0.35, '#5a616c'); gr.addColorStop(0.5, '#c9ced6'); gr.addColorStop(0.65, '#4a505a'); gr.addColorStop(1, '#0d0f13');
+    g.fillStyle = gr; g.fillRect(x, 0, 32, h);
+  }
+  const v = g.createLinearGradient(0, 0, 0, h);   // darker toward the floor
+  v.addColorStop(0, 'rgba(0,0,0,0.05)'); v.addColorStop(1, 'rgba(0,0,0,0.6)');
+  g.fillStyle = v; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#2a2d33'; g.fillRect(0, h - 26, w, 26);   // kick plate
+  g.fillStyle = '#8c929b'; g.fillRect(0, h - 28, w, 3);
 });
-const wallMat = new THREE.MeshStandardMaterial({ color: 0x2a1d17, roughness: 0.85, metalness: 0.05 });
-const floorMat = new THREE.MeshStandardMaterial({ color: 0x3b3f46, roughness: 0.35, metalness: 0.8 });
+const deckTex = canvasTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#5d636b'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 3; g.lineCap = 'round';
+  for (let y = 0; y < h; y += 32) for (let x = 0; x < w; x += 32) {   // diamond plate
+    const o = ((y / 32) % 2) * 16, dir = ((x / 32 + y / 32) % 2) ? 1 : -1;
+    g.beginPath(); g.moveTo(x + o + 6, y + 16 - dir * 6); g.lineTo(x + o + 20, y + 16 + dir * 6); g.stroke();
+  }
+});
+deckTex.wrapS = deckTex.wrapT = THREE.RepeatWrapping; deckTex.repeat.set(3, 2);
+const backMat = new THREE.MeshStandardMaterial({ map: backTex, metalness: 0.85, roughness: 0.3 });
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x9aa1aa, metalness: 1, roughness: 0.14 });   // mirror chrome
+const ceilMat = new THREE.MeshStandardMaterial({ color: 0x14100d, roughness: 0.8, metalness: 0.1 });
+const floorMat = new THREE.MeshStandardMaterial({ map: deckTex, metalness: 0.85, roughness: 0.42 });
 function plane(w, h, mat, pos, rot) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
   m.position.copy(pos); if (rot) m.rotation.set(rot[0], rot[1], rot[2]);
   m.receiveShadow = true; inside.add(m); return m;
 }
 const mid = new THREE.Vector3((B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2, (B.zf + B.zb) / 2);
-plane(W, H, new THREE.MeshBasicMaterial({ map: backTex }), new THREE.Vector3(mid.x, mid.y, B.zb));
+plane(W, H, backMat, new THREE.Vector3(mid.x, mid.y, B.zb));
 plane(W, D, floorMat, new THREE.Vector3(mid.x, B.y0, mid.z), [-Math.PI / 2, 0, 0]);
-plane(W, D, wallMat, new THREE.Vector3(mid.x, B.y1, mid.z), [Math.PI / 2, 0, 0]);
+plane(W, D, ceilMat, new THREE.Vector3(mid.x, B.y1, mid.z), [Math.PI / 2, 0, 0]);
 plane(D, H, wallMat, new THREE.Vector3(B.x0, mid.y, mid.z), [0, Math.PI / 2, 0]);
 plane(D, H, wallMat, new THREE.Vector3(B.x1, mid.y, mid.z), [0, -Math.PI / 2, 0]);
-// a warm light strip along the top front edge
+// chrome trim round the inside of the window
+const trimMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, metalness: 1, roughness: 0.18 });
+for (const [w, h, x, y] of [[W, 0.008, mid.x, B.y1 - 0.004], [W, 0.012, mid.x, B.y0 + 0.006], [0.008, H, B.x0 + 0.004, mid.y], [0.008, H, B.x1 - 0.004, mid.y]]) {
+  const t = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.01), trimMat); t.position.set(x, y, B.zf - 0.006); inside.add(t);
+}
+// a warm light strip along the top front edge (the "classic" lights)
 const strip = new THREE.Mesh(new THREE.BoxGeometry(W * 0.92, 0.006, 0.01), new THREE.MeshBasicMaterial({ color: 0xffd08a }));
-strip.position.set(mid.x, B.y1 - 0.01, B.zf - 0.03); inside.add(strip);
+strip.position.set(mid.x, B.y1 - 0.012, B.zf - 0.03); inside.add(strip);
 const lamp = new THREE.SpotLight(0xffd9a8, 4.5, 1.4, 1.0, 0.6, 1.0);
 lamp.position.set(mid.x + 0.05, B.y1 - 0.015, B.zf - 0.05);
 lamp.target.position.set(mid.x, B.y0, mid.z - 0.02);
@@ -103,6 +125,139 @@ lamp.shadow.camera.near = 0.02; lamp.shadow.camera.far = 1.2;
 inside.add(lamp, lamp.target);
 const fill = new THREE.PointLight(0x9cc8ff, 0.6, 0.9);
 fill.position.set(mid.x, mid.y, B.zb + 0.06); inside.add(fill);
+
+// ---------- interior light shows: bubble tubes, Christmas lights, neon ----------
+const glowTex = canvasTex(64, 64, (g, w) => {
+  const gr = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, w, w);
+});
+function glow(color, size, opacity = 0.5) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity }));
+  sp.scale.setScalar(size); return sp;
+}
+const fx = new THREE.Group(); inside.add(fx);
+let fxStyle = null, fxTick = null;
+const FX_Z = B.zf - 0.035;
+// a path up the left side, across the top with round corners, down the right side
+function archCurve(inset, yb, z) {
+  const xl = B.x0 + inset, xr = B.x1 - inset, yt = B.y1 - inset, r = 0.04;
+  const pts = [];
+  for (let y = yb; y < yt - r; y += 0.02) pts.push(new THREE.Vector3(xl, y, z));
+  for (let k = 0; k <= 6; k++) { const a = Math.PI - (k / 6) * Math.PI / 2; pts.push(new THREE.Vector3(xl + r + r * Math.cos(a), yt - r + r * Math.sin(a), z)); }
+  for (let x = xl + r + 0.02; x < xr - r; x += 0.03) pts.push(new THREE.Vector3(x, yt, z));
+  for (let k = 0; k <= 6; k++) { const a = Math.PI / 2 - (k / 6) * Math.PI / 2; pts.push(new THREE.Vector3(xr - r + r * Math.cos(a), yt - r + r * Math.sin(a), z)); }
+  for (let y = yt - r - 0.02; y >= yb; y -= 0.02) pts.push(new THREE.Vector3(xr, y, z));
+  return new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+}
+function tubeColors(geo, segs, radial, colorAt) {
+  const n = geo.attributes.position.count, col = new Float32Array(n * 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const c = new THREE.Color();
+  return (t) => {
+    for (let i = 0; i <= segs; i++) {
+      colorAt(i / segs, t, c);
+      for (let j = 0; j <= radial; j++) { const v = (i * (radial + 1) + j) * 3; col[v] = c.r; col[v + 1] = c.g; col[v + 2] = c.b; }
+    }
+    geo.attributes.color.needsUpdate = true;
+  };
+}
+function addLights(colors) {
+  return colors.map((c, k) => {
+    const l = new THREE.PointLight(c, 0.9, 0.7, 1.5);
+    l.position.set(k % 2 ? B.x1 - 0.06 : B.x0 + 0.06, mid.y + 0.04, B.zf - 0.08); fx.add(l); return l;
+  });
+}
+const LIGHT_SHOWS = {
+  bubbler() {   // Wurlitzer-style bubble tubes: a color wheel turns behind them, bubbles rise
+    const curve = archCurve(0.04, B.y0 + 0.012, FX_Z), segs = 220, radial = 10;
+    const geo = new THREE.TubeGeometry(curve, segs, 0.014, radial, false);
+    const paint = tubeColors(geo, segs, radial, (u, t, c) => c.setHSL((u * 0.9 + t * 0.04) % 1, 0.95, 0.56));
+    fx.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
+    const glows = [];
+    for (let u = 0; u <= 1; u += 0.025) { const g = glow(0xffffff, 0.1, 0.4); g.position.copy(curve.getPointAt(u)); g.userData.u = u; fx.add(g); glows.push(g); }
+    const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
+    const bubbles = [];
+    for (let k = 0; k < 34; k++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.004 + Math.random() * 0.003, 8, 6), bubbleMat);
+      b.userData = { u: Math.random() * 0.5, sp: 0.03 + Math.random() * 0.03, side: k % 2, ph: Math.random() * 6 };
+      fx.add(b); bubbles.push(b);
+    }
+    const lights = addLights([0xff4060, 0x40a0ff]);
+    let frameN = 0;
+    fxTick = (t, dt) => {
+      if (frameN++ % 2 === 0) paint(t);
+      for (const g of glows) g.material.color.setHSL((g.userData.u * 0.9 + t * 0.04) % 1, 0.9, 0.55);
+      lights[0].color.setHSL((0.1 + t * 0.04) % 1, 0.9, 0.55); lights[1].color.setHSL((0.8 + t * 0.04) % 1, 0.9, 0.55);
+      for (const b of bubbles) {   // bubbles rise from each bottom toward the top centre
+        const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
+        const p = curve.getPointAt(d.side ? 1 - d.u : d.u);
+        b.position.set(p.x + Math.sin(t * 7 + d.ph) * 0.002, p.y, p.z);
+      }
+    };
+    paint(0);
+  },
+  christmas() {   // a string of bulbs looping across the top and down the sides, twinkling
+    const xl = B.x0 + 0.025, xr = B.x1 - 0.025, yt = B.y1 - 0.02, z = FX_Z, pts = [];
+    for (let y = B.y0 + 0.05; y < yt; y += 0.02) pts.push(new THREE.Vector3(xl + Math.sin(y * 60) * 0.004, y, z));
+    const hooks = 6;
+    for (let k = 0; k < hooks; k++) for (let j = 0; j < 8; j++) {
+      const f = j / 8, x = xl + (xr - xl) * (k + f) / hooks;
+      pts.push(new THREE.Vector3(x, yt - Math.sin(Math.PI * f) * 0.03, z));
+    }
+    for (let y = yt; y >= B.y0 + 0.05; y -= 0.02) pts.push(new THREE.Vector3(xr + Math.sin(y * 60) * 0.004, y, z));
+    const curve = new THREE.CatmullRomCurve3(pts);
+    fx.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 300, 0.0014, 5, false), new THREE.MeshStandardMaterial({ color: 0x0f3d1c, roughness: 0.6 })));
+    const PAL = [0xff2a2a, 0x22dd44, 0x2f6bff, 0xffc21a, 0xff7a1a, 0xff3ad0];
+    const bulbs = [], geo = new THREE.SphereGeometry(0.0042, 10, 8);
+    const L = curve.getLength(), n = Math.floor(L / 0.028);
+    for (let k = 0; k < n; k++) {
+      const u = (k + 0.5) / n, p = curve.getPointAt(u), base = new THREE.Color(PAL[k % PAL.length]);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: base.clone() }));
+      m.scale.set(1, 1.6, 1); m.position.copy(p).add(new THREE.Vector3(0, -0.007, 0.003));
+      const g = glow(base, 0.05, 0.55); g.position.copy(m.position);
+      m.userData = { base, g, ph: Math.random() * 6.3, sp: 1.2 + Math.random() * 2.5 };
+      fx.add(m, g); bulbs.push(m);
+    }
+    const lights = addLights([0xff5533, 0x33ff77]);
+    fxTick = (t) => {
+      for (const b of bulbs) {
+        const d = b.userData, k = 0.55 + 0.45 * Math.sin(t * d.sp + d.ph);
+        b.material.color.copy(d.base).multiplyScalar(0.35 + 0.65 * k); d.g.material.opacity = 0.15 + 0.5 * k;
+      }
+      lights[0].intensity = 0.7 + 0.3 * Math.sin(t * 1.3); lights[1].intensity = 0.7 + 0.3 * Math.sin(t * 1.7 + 2);
+    };
+  },
+  neon() {   // two neon tubes, pink and blue, gently breathing
+    const tubes = [[0.026, 0xff2fa8], [0.048, 0x2fd8ff]].map(([inset, color]) => {
+      const curve = archCurve(inset, B.y0 + 0.03, FX_Z + 0.004 - inset * 0.2);
+      const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 200, 0.0045, 8, false), new THREE.MeshBasicMaterial({ color }));
+      fx.add(m);
+      const gl = [];
+      for (let u = 0; u <= 1; u += 0.025) { const g = glow(color, 0.06, 0.35); g.position.copy(curve.getPointAt(u)); fx.add(g); gl.push(g); }
+      return { m, gl, color: new THREE.Color(color) };
+    });
+    const lights = addLights([0xff2fa8, 0x2fd8ff]);
+    fxTick = (t) => tubes.forEach((tb, k) => {
+      const v = 0.75 + 0.25 * Math.sin(t * 1.1 + k * Math.PI);
+      tb.m.material.color.copy(tb.color).multiplyScalar(v); tb.gl.forEach((g) => { g.material.opacity = 0.35 * v; });
+      lights[k].intensity = 0.9 * v;
+    });
+  },
+  classic() {}, dim() {},
+};
+function setLights(style) {
+  if (!LIGHT_SHOWS[style]) style = 'bubbler';
+  if (style === fxStyle) return;
+  fxStyle = style; fxTick = null;
+  fx.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  fx.clear();
+  LIGHT_SHOWS[style]();
+  strip.visible = style === 'classic';
+  lamp.intensity = style === 'dim' ? 1.6 : style === 'classic' ? 4.5 : 3.4;
+  fill.intensity = style === 'dim' ? 0.2 : 0.6;
+}
+setLights('bubbler');
 
 // ---------- the disc track (a loop like a changer's carousel, stretched) ----------
 // Caseless CDs stand on edge in a track. In the cabinet the track is a half circle in front of the
@@ -134,7 +289,7 @@ function makeAtlas(n) {
   return cell;
 }
 function discMaterial(map) {
-  const m = new THREE.MeshStandardMaterial({ map, metalness: 0.05, roughness: 0.5 });
+  const m = new THREE.MeshStandardMaterial({ map, metalness: 0.0, roughness: 0.75, envMapIntensity: 0.25 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.gridN = { value: grid };
     sh.vertexShader = sh.vertexShader
@@ -152,7 +307,7 @@ function discMaterial(map) {
   };
   return m;
 }
-const discEdge = new THREE.MeshStandardMaterial({ color: 0x7d838b, metalness: 0.6, roughness: 0.4 });
+const discEdge = new THREE.MeshStandardMaterial({ color: 0x34373c, metalness: 0.3, roughness: 0.6, envMapIntensity: 0.3 });
 // ---------- turntable: in front of the track ----------
 const TT = new THREE.Vector3(mid.x, B.y0, B.zf - 0.085);
 const ON_TT = new THREE.Vector3(TT.x, TT.y + 0.0335, TT.z);
@@ -446,13 +601,22 @@ function swapTo(albumId) {
 
 // ---------- camera: slow sway so the box feels deep; moves closer while the arm works ----------
 let camFocus = 0, camFocusTarget = 0, cardsOn = true;
-function focus(on) { camFocusTarget = on ? 1 : 0; }
+const look = { tilt: 10, side: 0, zoom: 1, follow: true };   // the owner sets these from a phone
+function focus(on) { camFocusTarget = on && look.follow ? 1 : 0; }
+function applyLook(l) {
+  if (!l) return;
+  Object.assign(look, l);
+  if (!look.follow) camFocusTarget = 0;
+  setLights(l.lights);
+}
 const t0 = performance.now();
 let intro = 0;
 function placeCamera(now, dt) {
   camFocus += (camFocusTarget - camFocus) * Math.min(1, dt * 1.6);
   intro = Math.min(1, intro + dt / 3.5);
-  const a = cardsOn ? cab.view : cab.nocards, b = cab.close, k = ease(camFocus);
+  const base = cardsOn ? cab.view : cab.nocards, k = ease(camFocus), D2R = Math.PI / 180;
+  const a = { ...base, elev: base.elev + look.tilt * D2R, yaw: (base.yaw || 0) + look.side * D2R, halfH: base.halfH / look.zoom };
+  const b = { ...cab.close, elev: cab.close.elev + look.tilt * 0.5 * D2R, yaw: (cab.close.yaw || 0) + look.side * D2R, halfH: cab.close.halfH / look.zoom };
   const tx = a.x + (b.x - a.x) * k, ty = a.y + (b.y - a.y) * k, tz = a.z + (b.z - a.z) * k;
   const halfH = a.halfH + (b.halfH - a.halfH) * k;
   const dist = halfH / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * (1 + (1 - ease(intro)) * 1.6);
@@ -622,6 +786,7 @@ function showState(st) {
   if (!ol.children.length) { const li = document.createElement('li'); li.textContent = 'Shuffle. Pick something!'; ol.appendChild(li); }
   const d = st.display || {};
   cardsOn = d.cards !== false; book.visible = cardsOn;
+  applyLook(st.look);
   if (lastV !== null && d.v !== lastV) loadSelection(d.dir || 1);
   lastV = d.v;
 }
@@ -652,6 +817,7 @@ function frame(now) {
   runTweens(now);
   const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000); lastFrame = now;
   if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
+  if (fxTick) fxTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
   poseArm();
   if (carrying) heldFollow();

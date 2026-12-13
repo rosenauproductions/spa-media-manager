@@ -42,6 +42,8 @@ DEFAULTS: dict = {
     # Card mode: the jukebox shows flip pages of selection cards from one category (e.g. a Christmas
     # playlist); phones pick by page + number. Off: albums and codes like B7 only.
     "cards": True,
+    # How the 3D jukebox looks: interior lights and the camera (owner can change it from a phone)
+    "look": {"lights": "bubbler", "tilt": 10, "side": 0, "zoom": 1.0, "follow": True},
     # When nobody picked anything: "shuffle" (whole collection) or "favorites".
     "filler": "shuffle",
     "no_repeat_minutes": 90,

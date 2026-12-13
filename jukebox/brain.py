@@ -488,6 +488,7 @@ class Brain:
                       "mine": r["by"] == gid, "voted": gid in r["votes"]} for r in self.line()],
             "history": self.st["history"][:5],
             "display": {**{k: self.st["display"].get(k) for k in ("category", "page", "v", "dir")}, "cards": s["cards"]},
+            "look": s["look"],
             "guests": {k: s["guests"][k] for k in ("enabled", "picks_per_hour", "skip_votes", "order")}
             | {"join_code_needed": bool(s["guests"]["join_code"])},
             "session": self.session_public(),

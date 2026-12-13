@@ -270,6 +270,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
+LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
 SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")
 
 
@@ -279,7 +280,7 @@ def _public_settings() -> dict:
     for k in SECRET_KEYS:
         src[k] = ("••••" + src[k][-4:] if k == "jellyfin_api_key" else "•••• (saved)") if src.get(k) else ""
     b = B()
-    return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"],
+    return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"], "look": s["look"],
             "category": b.st["display"].get("category", "all"),
             "no_repeat_minutes": s["no_repeat_minutes"], "session": b.session_settings(), "hours": b.hours_public(),
             "screens": [{"id": t[:8], **v} for t, v in b.st["screens"].items()]}
@@ -317,6 +318,16 @@ def set_settings(body: dict = Body(...)):
         if g.get("order") in ("votes", "fifo"):
             out["order"] = g["order"]
         changes["guests"] = out
+    if "look" in body:
+        lk, out = body["look"] or {}, {}
+        if lk.get("lights") in LIGHTS:
+            out["lights"] = lk["lights"]
+        for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6)):
+            if k in lk:
+                out[k] = round(max(lo, min(hi, float(lk[k]))), 2)
+        if "follow" in lk:
+            out["follow"] = bool(lk["follow"])
+        changes["look"] = out
     if "cards" in body:
         changes["cards"] = bool(body["cards"])
     if body.get("filler") in ("shuffle", "favorites"):
