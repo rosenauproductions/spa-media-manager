@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes, power
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes, power, autoplay
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -35,6 +35,7 @@ async def lifespan(_app):
         optimize.start()
         votes.tracker.start()
         power.watcher.start()
+        autoplay.start()
     yield
 
 
@@ -148,6 +149,27 @@ def queue_add(body: dict = Body(...)):
         votes.tracker.chosen()
     music.queue_add(uris, bool(body.get("play_now")))
     return {"ok": True}
+
+
+@app.get("/api/music/autoplay")
+def music_autoplay_get():
+    return {**autoplay.settings(), "playlists": [p["name"] for p in music.playlists()] if _mpd_ok() else []}
+
+
+@app.put("/api/music/autoplay")
+def music_autoplay_put(body: dict = Body(...)):
+    try:
+        return autoplay.save(body)
+    except ValueError as e:
+        bad(str(e))
+
+
+def _mpd_ok() -> bool:
+    try:
+        music.status()
+        return True
+    except music.MusicError:
+        return False
 
 
 @app.get("/api/music/history")

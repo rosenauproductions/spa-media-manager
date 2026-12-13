@@ -212,6 +212,7 @@ VIEWS.music = (v) => {
       h("div", { class: "row small", style: "margin-top:8px" }, h("label", { class: "row" }, rnd, "Shuffle"),
         h("label", { class: "row" }, rep, "Repeat"), noteEl)),
     rate.card,
+    autoplayCard(),
     h("div", { class: "card" },
       h("div", { class: "row" }, h("h2", { class: "grow" }, "Up next"),
         btn("Save as playlist", async () => {
@@ -252,6 +253,22 @@ VIEWS.music = (v) => {
   VIEWS.music.update(); loadQueue();
   spotifyCard(v);
 };
+
+// ---------------- Play music when SpaCast starts ----------------
+function autoplayCard() {
+  const sel = h("select", { "aria-label": "Music at power-on" });
+  const card = h("div", { class: "card" }, h("h2", {}, "When SpaCast turns on"),
+    field("Music", sel), h("p", { class: "small muted" }, "Starts by itself after a power-on or reboot (not after updates). If something is already playing, it's left alone."));
+  api("/api/music/autoplay").then((a) => {
+    const opts = [["off", "Don't play anything"], ["queue", "Carry on where it left off"], ["library", "Whole library, shuffled"],
+      ...a.playlists.map((n) => ["playlist:" + n, "Playlist: " + n])];
+    opts.forEach(([v, l]) => sel.append(h("option", { value: v }, l)));
+    sel.value = a.enabled ? a.source : "off";
+    if (!sel.value) sel.value = "queue";
+    sel.onchange = () => act(() => api("/api/music/autoplay", { method: "PUT", body: sel.value === "off" ? { enabled: false } : { enabled: true, source: sel.value } }), "Saved");
+  }).catch(() => card.remove());
+  return card;
+}
 
 // ---------------- Song votes: rate what just played ----------------
 const VOTES = { favorite: ["❤️", "Favorite"], less: ["👎", "Play less"], never: ["🚫", "Never again"] };

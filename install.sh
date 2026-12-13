@@ -316,6 +316,8 @@ if [ -n "$CMDLINE" ] && [ "${SPA_SPLASH:-1}" = 1 ]; then
     [ "$opt" = logo.nologo ] && grep -q fullscreen_logo=1 "$CMDLINE" && continue  # the fullscreen logo replaces the raspberries
     grep -qE "(^| )$key(=| |$)" "$CMDLINE" || sed -i "1 s/\$/ $opt/" "$CMDLINE"
   done
+  # logo.nologo would also hide the SpaCast boot logo
+  grep -q fullscreen_logo=1 "$CMDLINE" && sed -i '1 s/ logo\.nologo//' "$CMDLINE"
   # No rainbow square at power-on.
   [ -n "$CONFIGTXT" ] && { grep -q '^disable_splash=' "$CONFIGTXT" || echo "disable_splash=1" >> "$CONFIGTXT"; }
 fi
