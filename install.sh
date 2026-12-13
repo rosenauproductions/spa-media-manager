@@ -365,6 +365,9 @@ if [ -n "$CMDLINE" ] && [ "${SPA_SPLASH:-1}" = 1 ]; then
     fi
     rm -f "$SPLASH.new"
   fi
+  # Boot in the player's screen mode, so the TV doesn't blank again when the player starts.
+  RES=$(python3 -c "import json;print(json.load(open('$SPA_DATA/settings.json')).get('signage',{}).get('resolution','auto'))" 2>/dev/null || echo auto)
+  /usr/local/sbin/spa-admin boot-mode "${RES:-auto}" || true
   # Hide kernel and systemd messages and the blinking cursor; keep the console off the TV.
   sed -i '1 s/console=tty1/console=tty3/' "$CMDLINE"
   for opt in loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 consoleblank=0 logo.nologo; do

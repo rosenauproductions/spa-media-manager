@@ -871,6 +871,8 @@ def signage_settings(body: dict = Body(...)):
         current = config.load_settings()["signage"]
         if any(current.get(k) != v for k, v in display.items()):
             config.save_settings({"signage": display})
+            if "resolution" in display and display["resolution"] != current.get("resolution"):
+                sysinfo.admin("boot-mode", display["resolution"])  # boot in the same mode: no extra blank
             sysinfo.admin("restart-player")  # the player picks up display changes on start
     return {"ok": True}
 

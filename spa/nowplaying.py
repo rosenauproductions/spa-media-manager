@@ -318,31 +318,41 @@ class Renderer:
         return st
 
     def frame(self, st: dict, elapsed: float | None, duration: float | None) -> Image.Image:
-        img = self.backdrop.copy() if self.backdrop is not None else Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
         out_px = int(self.out_max * st["out"])
+        # The text sits next to the disc: when the disc is (partly) back in the case, the text and
+        # the whole picture close up by the space the disc isn't using.
+        shift = self.out_max - out_px
+        w = self.w - shift
+        self.cur_w = w
+        if self.backdrop is not None:
+            img = self.backdrop.copy() if shift == 0 else self.backdrop.resize((w, self.h), Image.BILINEAR)
+        else:
+            img = Image.new("RGBA", (w, self.h), (0, 0, 0, 0))
+        case_x = self.case_x - shift if self.right else self.case_x
+        text_x = self.text_x if self.right else self.text_x - shift
         # The disc sits behind the case and slides out of its open side.
         dy = self.case_y + (self.case_h - self.disc_d) // 2
-        cx = self.case_x + (self.case_w - self.disc_d) // 2
+        cx = case_x + (self.case_w - self.disc_d) // 2
         dx = cx - out_px if self.right else cx + out_px
         if out_px > 0:
             disc = self.discs[int(round(st["angle"] / 360 * self.ROTATIONS)) % self.ROTATIONS]
             img.alpha_composite(disc, (dx, dy))
             img.alpha_composite(self.sheen, (dx, dy))
-        img.alpha_composite(self.case, (self.case_x, self.case_y))
+        img.alpha_composite(self.case, (case_x, self.case_y))
         if self.text_img is not None:
             ty = (self.h - self.text_img.height) // 2
-            img.alpha_composite(self.text_img, (self.text_x, ty))
+            img.alpha_composite(self.text_img, (text_x, ty))
             if self.time_xy and elapsed is not None:
                 d = ImageDraw.Draw(img)
                 txt = fmt(elapsed) + (f" / {fmt(duration)}" if duration else "")
                 x, y = self.time_xy
-                d.text((self.text_x + x, ty + y + int(self.time_font.size * 0.4)), txt, font=self.time_font, fill=(200, 210, 212, 255))
+                d.text((text_x + x, ty + y + int(self.time_font.size * 0.4)), txt, font=self.time_font, fill=(200, 210, 212, 255))
                 if duration:
                     bx0, by, bx1 = self.bar
                     by = ty + by + int(self.time_font.size * 0.15)
-                    d.rounded_rectangle((self.text_x + bx0, by, self.text_x + bx1, by + 3), 2, fill=(255, 255, 255, 60))
-                    fx = self.text_x + bx0 + int((bx1 - bx0) * max(0, min(1, elapsed / duration)))
-                    d.rounded_rectangle((self.text_x + bx0, by, fx, by + 3), 2, fill=(79, 195, 161, 255))
+                    d.rounded_rectangle((text_x + bx0, by, text_x + bx1, by + 3), 2, fill=(255, 255, 255, 60))
+                    fx = text_x + bx0 + int((bx1 - bx0) * max(0, min(1, elapsed / duration)))
+                    d.rounded_rectangle((text_x + bx0, by, fx, by + 3), 2, fill=(79, 195, 161, 255))
         a = st["alpha"] * max(5, min(100, float(self.s["opacity"]))) / 100
         if a < 0.999:
             img.putalpha(img.getchannel("A").point(lambda v: int(v * a)))
@@ -350,9 +360,10 @@ class Renderer:
 
     def position(self) -> tuple[int, int]:
         m = int(self.sh * max(0, min(15, float(self.s["margin"]))) / 100) - self.pad  # the glow may reach the edge
-        x = self.sw - self.w - m if self.right else m
+        w = getattr(self, "cur_w", self.w)
+        x = self.sw - w - m if self.right else m
         y = m if self.s["corner"] in ("tl", "tr") else self.sh - self.h - m
-        return max(0, min(x, self.sw - self.w)), max(0, min(y, self.sh - self.h))
+        return max(0, min(x, self.sw - w)), max(0, min(y, self.sh - self.h))
 
 
 def fmt(sec: float | None) -> str:

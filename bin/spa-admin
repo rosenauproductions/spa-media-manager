@@ -125,6 +125,17 @@ case "$cmd" in
         echo "Reading the profile from the TV again. Reboot to apply." ;;
       *) die "on or off" ;;
     esac ;;
+  boot-mode)
+    # Start Linux in the same screen mode the player uses, so the TV doesn't re-sync (blank) when
+    # the player takes over. WxH (e.g. 1280x720) or auto (the TV's own preferred mode).
+    C=/boot/firmware/cmdline.txt; [ -f "$C" ] || C=/boot/cmdline.txt
+    m=${1:-auto}; m=${m%%@*}
+    sed -i '1 s/ video=HDMI-A-1:[^ ]*//' "$C"
+    if [ "$m" != auto ]; then
+      echo "$m" | grep -qE '^[0-9]{3,4}x[0-9]{3,4}$' || die "WxH or auto"
+      sed -i "1 s/\$/ video=HDMI-A-1:${m}@60/" "$C"
+    fi
+    echo "Boot screen mode: $m (from the next reboot)" ;;
   diag)
     # Everything useful for troubleshooting, in one report. Secrets are masked.
     sec() { printf '\n===== %s =====\n' "$1"; }
