@@ -1,52 +1,18 @@
-// Jukebox TV: plays songs straight from the media source, shows the CD carousel,
-// and lets you browse with the remote. The brain decides what plays next.
+// Classic look (/tv?look=classic): the flat CD carousel. Playback lives in tvcore.js.
 (function () {
   const $ = (id) => document.getElementById(id);
-  const audio = $('audio');
-  const TOKEN_KEY = 'jbScreenToken';
-  let token = localStorage.getItem(TOKEN_KEY) || '';
+  const core = window.JukeboxTV;
+  const api = core.api, art = core.art, fmt = core.fmt, toast = core.toast;
   let albums = [], sel = 0, followNow = true, lastKey = 0;
-  let now = null, state = null, open = true, baseVolume = 1, brainVolume = 100;
-  let albumView = null, songSel = 0, busy = false, failures = 0;
-
-  // ---------- talking to the brain ----------
-  async function api(path, opts = {}) {
-    const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Screen-Token': token, ...(opts.headers || {}) } });
-    if (r.status === 401 && path.startsWith('/api/screen/') && !path.startsWith('/api/screen/pair')) { token = ''; localStorage.removeItem(TOKEN_KEY); pair(); throw new Error('unpaired'); }
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.detail || r.statusText);
-    return body;
-  }
-  const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
-  const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-  const art = (id, size) => id ? `/api/art/${encodeURIComponent(id)}?size=${size || 400}` : '';
-  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 3000); }
-
-  // ---------- pairing ----------
-  let pairing = false;
-  async function pair() {
-    if (pairing) return; pairing = true;
-    $('pair').classList.remove('hidden');
-    try {
-      const p = await post('/api/screen/pair', { name: (window.JukeboxApp && JukeboxApp.deviceName && JukeboxApp.deviceName()) || 'TV' });
-      $('paircode').textContent = p.code;
-      for (;;) {
-        const c = await api('/api/screen/pair/' + p.pair_id);
-        if (c.approved) { token = c.token; localStorage.setItem(TOKEN_KEY, token); break; }
-        await new Promise((r) => setTimeout(r, 2000));
-      }
-      $('pair').classList.add('hidden');
-      pairing = false;
-      start();
-    } catch (e) { $('pairmsg').textContent = e.message; pairing = false; setTimeout(pair, 5000); }
-  }
+  let albumView = null, songSel = 0;
+  const nowOf = () => core.now;
 
   // ---------- carousel ----------
   const VISIBLE = 6;
   const nodes = new Map();
   function renderCarousel() {
     const box = $('carousel');
-    const playingAlbum = now && now.song.album_id;
+    const playingAlbum = nowOf() && nowOf().song.album_id;
     const keep = new Set();
     for (let d = -VISIBLE; d <= VISIBLE; d++) {
       const i = sel + d;
@@ -76,15 +42,10 @@
     for (const [id, el] of nodes) if (!keep.has(id)) { el.remove(); nodes.delete(id); }
   }
   function centerOnPlaying() {
-    if (!now) return;
+    const now = nowOf(); if (!now) return;
     const i = albums.findIndex((a) => a.id === now.song.album_id);
     if (i >= 0) { sel = i; renderCarousel(); }
   }
-  async function loadAlbums() {
-    try { albums = await api('/api/screen/albums'); $('count').textContent = albums.length + ' albums'; sel = Math.min(sel, Math.max(0, albums.length - 1)); centerOnPlaying(); renderCarousel(); }
-    catch (e) { $('count').textContent = 'Library: ' + e.message; }
-  }
-
   // ---------- album panel ----------
   async function openAlbum() {
     const a = albums[sel];
@@ -112,8 +73,7 @@
   }
   async function pickSong() {
     const s = albumView.songs[songSel];
-    try { await post('/api/screen/pick', { id: s.id, now: !now }); toast(`${s.code} plays next`); closeAlbum(); refresh(); }
-    catch (e) { toast(e.message); }
+    if (await core.pick(s.id, !core.now)) { toast(`${s.code} plays next`); closeAlbum(); }
   }
 
   // ---------- remote ----------
@@ -123,10 +83,9 @@
     return false;
   }
   window.jukeboxBack = back; // the Android app asks this before leaving
-  addEventListener('keydown', (e) => {
+  function onKey(e) {
     lastKey = Date.now();
     const k = e.key;
-    if (!$('tap').classList.contains('hidden') && (k === 'Enter' || k === ' ')) { $('tapbtn').click(); e.preventDefault(); return; }
     if (albumView) {
       if (k === 'ArrowDown') { songSel = Math.min(albumView.songs.length - 1, songSel + 1); renderSongs(); }
       else if (k === 'ArrowUp') { songSel = Math.max(0, songSel - 1); renderSongs(); }
@@ -138,14 +97,10 @@
     if (k === 'ArrowLeft' || k === 'ArrowRight') { followNow = false; sel = Math.max(0, Math.min(albums.length - 1, sel + (k === 'ArrowLeft' ? -1 : 1))); renderCarousel(); }
     else if (k === 'Enter') openAlbum();
     else if (k === 'Escape' || k === 'Backspace' || k === 'GoBack' || k === 'BrowserBack') back();
-    else if (k === 'MediaPlayPause' || k === 'MediaPlay' || k === 'MediaPause') { audio.paused ? audio.play() : audio.pause(); }
-    else if (k === 'MediaTrackNext' || k === 'MediaFastForward') playNext();
     else return;
     e.preventDefault();
-  });
+  }
 
-  // ---------- playing ----------
-  function applyVolume() { audio.volume = Math.max(0, Math.min(1, baseVolume * brainVolume / 100)); }
   function tintFrom(img) {
     try {
       const c = document.createElement('canvas'); c.width = c.height = 8;
@@ -156,7 +111,7 @@
       window.JukeboxBG && JukeboxBG.setTint([r / n * boost, g / n * boost, b / n * boost]);
     } catch (e) { /* picture not readable: keep the tint */ }
   }
-  function showNow() {
+  function showNow(now) {
     if (!now) { $('title').textContent = 'Nothing to play yet'; $('sub').textContent = 'Pick a song from your phone'; return; }
     const s = now.song;
     $('title').textContent = s.title;
@@ -166,86 +121,39 @@
     const img = new Image(); img.onload = () => tintFrom(img); img.src = art(s.album_id || s.id, 64);
     if (followNow) centerOnPlaying(); else renderCarousel();
   }
-  async function playNext() {
-    if (busy) return; busy = true;
-    try {
-      const r = await post('/api/screen/next');
-      open = r.open; brainVolume = r.volume;
-      now = r.now;
-      showNow();
-      if (now) {
-        audio.src = now.url; applyVolume();
-        await audio.play().catch(() => { $('tap').classList.remove('hidden'); });
-      } else {
-        audio.removeAttribute('src');
-        setTimeout(playNext, 10000);
-      }
-    } catch (e) {
-      if (e.message !== 'unpaired') { toast(e.message); setTimeout(playNext, 5000); }
-    }
-    busy = false;
-  }
-  $('tapbtn').onclick = () => { $('tap').classList.add('hidden'); audio.play().catch(() => {}); };
-  audio.addEventListener('ended', () => playNext());
-  audio.addEventListener('error', () => {
-    if (!now) return;
-    failures++;
-    toast(`Couldn't play ${now.song.title}`);
-    setTimeout(playNext, Math.min(30000, 1500 * failures));
-  });
-  audio.addEventListener('playing', () => { failures = 0; if (window.JukeboxBG) JukeboxBG.pulse = 1; });
-
-  async function report() {
-    if (!token) return;
-    try {
-      const r = await post('/api/screen/progress', { id: now ? now.song.id : '', position: audio.currentTime || 0, state: audio.paused ? 'pause' : 'play' });
-      brainVolume = r.volume; applyVolume();
-      for (const c of r.commands) {
-        if (c === 'skip') playNext();
-        else if (c === 'pause') audio.pause();
-        else if (c === 'play') { if (!now) playNext(); else audio.play().catch(() => {}); }
-      }
-      if (open && !r.open) { audio.pause(); }
-      if (!open && r.open) { if (now) audio.play().catch(() => {}); else playNext(); }
-      open = r.open;
-      $('closed').classList.toggle('hidden', open);
-    } catch (e) { /* brain unreachable: keep playing what we have */ }
-    const d = (now && now.song.duration) || audio.duration || 0;
-    $('pos').textContent = fmt(audio.currentTime);
-    if (audio.duration && isFinite(audio.duration)) $('dur').textContent = fmt(audio.duration);
-    $('fill').style.width = d ? Math.min(100, 100 * audio.currentTime / (audio.duration || d)) + '%' : '0';
-  }
-
-  async function refresh() {
-    try {
-      state = await api('/api/state');
-      $('name').textContent = (state.name || 'Jukebox').toUpperCase();
-      const box = $('upnext'); box.innerHTML = '';
-      (state.line || []).slice(0, 3).forEach((r) => {
-        const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = '<img alt=""><div><div class="t"></div><div class="b"></div></div>';
-        c.querySelector('img').src = art(r.song.album_id || r.song.id, 120);
-        c.querySelector('.t').textContent = (r.song.code ? r.song.code + ' · ' : '') + r.song.title;
-        c.querySelector('.b').textContent = r.name ? 'Picked by ' + r.name + (r.votes > 1 ? ` · ▲ ${r.votes}` : '') : 'Picked';
-        box.appendChild(c);
-      });
-      if (!box.children.length) box.innerHTML = '<div class="card"><div><div class="t">Shuffle</div><div class="b">Pick something from your phone</div></div></div>';
-      const se = state.session;
-      $('session').textContent = se && se.active ? `Session · ${Math.ceil(se.left / 60)} min left` : '';
-    } catch (e) { /* try again next time */ }
+  function showState(state) {
+    $('name').textContent = (state.name || 'Jukebox').toUpperCase();
+    const box = $('upnext'); box.innerHTML = '';
+    (state.line || []).slice(0, 3).forEach((r) => {
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = '<img alt=""><div><div class="t"></div><div class="b"></div></div>';
+      c.querySelector('img').src = art(r.song.album_id || r.song.id, 120);
+      c.querySelector('.t').textContent = (r.song.code ? r.song.code + ' · ' : '') + r.song.title;
+      c.querySelector('.b').textContent = r.name ? 'Picked by ' + r.name + (r.votes > 1 ? ` · ▲ ${r.votes}` : '') : 'Picked';
+      box.appendChild(c);
+    });
+    if (!box.children.length) box.innerHTML = '<div class="card"><div><div class="t">Shuffle</div><div class="b">Pick something from your phone</div></div></div>';
+    const se = state.session;
+    $('session').textContent = se && se.active ? `Session · ${Math.ceil(se.left / 60)} min left` : '';
     if (followNow === false && Date.now() - lastKey > 20000 && !albumView) { followNow = true; centerOnPlaying(); }
   }
-
   function clock() { const d = new Date(); $('clock').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
-
-  function start() {
-    baseVolume = parseFloat(localStorage.getItem('jbVolume') || '1');
-    $('joinurl').textContent = location.host;
-    $('qr').src = '/api/qr?text=' + encodeURIComponent(location.origin + '/');
-    loadAlbums(); refresh(); playNext();
-    setInterval(report, 1000); setInterval(refresh, 3000); setInterval(loadAlbums, 10 * 60 * 1000);
-  }
   clock(); setInterval(clock, 15000);
   addEventListener('resize', renderCarousel);
-  if (token) start(); else pair();
+  core.start({
+    onReady() { $('joinurl').textContent = location.host; $('qr').src = '/api/qr?text=' + encodeURIComponent(location.origin + '/'); },
+    onAlbums(list, err) {
+      if (err) { $('count').textContent = 'Library: ' + err; return; }
+      albums = list; $('count').textContent = albums.length + ' albums';
+      sel = Math.min(sel, Math.max(0, albums.length - 1)); centerOnPlaying(); renderCarousel();
+    },
+    onNow: showNow,
+    onState: showState,
+    onKey,
+    onPlaying() { if (window.JukeboxBG) JukeboxBG.pulse = 1; },
+    onTick(pos, dur) {
+      $('pos').textContent = fmt(pos); $('dur').textContent = fmt(dur);
+      $('fill').style.width = dur ? Math.min(100, 100 * pos / dur) + '%' : '0';
+    },
+  });
 })();

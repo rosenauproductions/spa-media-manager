@@ -20,13 +20,25 @@
 
 <main>
   <section id="tab-keypad" class="tab">
-    <div class="display"><span id="code">––</span><div class="right"><div id="code-song" class="strong">Pick a letter and a number</div><div id="picks" class="small dim"></div></div></div>
-    <div id="letters" class="keys"></div>
-    <div id="numbers" class="keys"></div>
+    <div id="cards-mode">
+      <div class="pagebar">
+        <button id="pg-prev" class="pagebtn" aria-label="Previous page">◀</button>
+        <div class="pageinfo"><div id="pg-cat" class="small acc">ALL SONGS</div><div id="pg-num" class="strong">Page 1</div></div>
+        <button id="pg-next" class="pagebtn" aria-label="Next page">▶</button>
+      </div>
+      <div class="display"><span id="code">–</span><div class="right"><div id="code-song" class="strong">Pick a number</div><div id="picks" class="small dim"></div></div></div>
+      <div id="numbers" class="keys"></div>
+    </div>
+    <div id="codes-mode" class="hidden">
+      <div class="display"><span id="code2">––</span><div class="right"><div id="code2-song" class="strong">Pick a letter and a number</div></div></div>
+      <div id="letters" class="keys"></div>
+      <div id="numbers2" class="keys"></div>
+    </div>
     <div class="row">
       <button id="clear" class="ghost big">Clear</button>
       <button id="add" class="primary big" disabled>Add to queue</button>
     </div>
+    <ol id="cardlist" class="cardlist"></ol>
   </section>
 
   <section id="tab-line" class="tab hidden">
@@ -49,6 +61,10 @@
     </div>
     <div id="owner" class="hidden">
       <div class="row"><button id="c-pause" class="ghost">Pause</button><button id="c-play" class="ghost">Play</button><button id="c-skip" class="ghost">Skip</button></div>
+      <h2>Selection cards</h2>
+      <label class="check"><input id="cards-on" type="checkbox"> Card mode (flip pages on the jukebox, pick by page + number)</label>
+      <label class="field">Cards show<select id="cat"></select></label>
+      <button id="cards-save" class="primary">Save</button>
       <h2>Session timer</h2>
       <div class="row"><button class="ghost sess" data-m="30">30 min</button><button class="ghost sess" data-m="60">60 min</button><button class="ghost sess" data-m="90">90 min</button><button id="sess-stop" class="ghost">End</button></div>
       <p id="sess-state" class="small dim"></p>
@@ -87,7 +103,7 @@
 </div>
 
 <nav class="tabs">
-  <button data-tab="keypad" class="on">Keypad</button><button data-tab="line">Up next</button><button data-tab="albums">Albums</button><button data-tab="owner">Owner</button>
+  <button data-tab="keypad" class="on">Jukebox</button><button data-tab="line">Up next</button><button data-tab="albums">Albums</button><button data-tab="owner">Owner</button>
 </nav>
 <div id="toast" class="toast hidden"></div>
 <script src="/static/remote.js"></script>

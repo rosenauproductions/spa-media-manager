@@ -31,7 +31,8 @@
     $('np-title').textContent = n ? n.song.title : 'Nothing playing';
     $('np-sub').textContent = n ? [n.song.artist, n.song.album].filter(Boolean).join(' · ') : (st.open ? '' : 'Closed for now');
     $('np-why').textContent = n && n.by ? 'NOW PLAYING · ' + n.by.toUpperCase() : 'NOW PLAYING';
-    $('np-art').src = n ? art(n.song.album_id || n.song.id, 120) : '';
+    $('np-art').style.visibility = n ? 'visible' : 'hidden';
+    if (n) $('np-art').src = art(n.song.album_id || n.song.id, 120);
     $('love').setAttribute('aria-pressed', String(!!(n && n.rating === 'favorite')));
     $('less').setAttribute('aria-pressed', String(!!(n && n.rating === 'less')));
     const need = st.guests.skip_votes;
@@ -40,6 +41,8 @@
     const left = st.me && st.me.picks_left;
     $('picks').textContent = !st.guests.enabled && !st.admin ? 'Picks are off right now' : left == null ? '' : `${left} pick${left === 1 ? '' : 's'} left this hour`;
     renderLine();
+    modeChanged();
+    if (st.display && st.display.v !== selV) { selV = st.display.v; loadSelection(); }
     if (!st.me.name && !sessionStorage.getItem('jbSkipJoin')) showJoin();
   }
 
@@ -66,28 +69,71 @@
   $('less').onclick = safe(() => rate('less'));
   $('skip').onclick = safe(async () => { const r = await post('/api/skipvote'); toast(r.skipping ? 'Skipping…' : `${r.votes} of ${r.needed} votes to skip`); refresh(); });
 
-  // ---------- keypad ----------
+  // ---------- jukebox buttons ----------
+  // Card mode: page ◀ ▶ turns the cards on the jukebox, a number picks a card on that page.
+  // Card mode off: album letters + song number (B7).
   const L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  let sel = null, num = 0, selV = -1;
+  function keyBtn(box, label, fn) { const b = el('button', 'key', label); b.onclick = fn; box.appendChild(b); return b; }
   function keys() {
-    const lb = $('letters'); lb.innerHTML = '';
-    for (const ch of L) { const b = el('button', 'key', ch); b.onclick = () => { letters = (letters.length >= 2 ? '' : letters) + ch; if (letters.length === 1) digits = ''; showCode(); }; lb.appendChild(b); }
     const nb = $('numbers'); nb.innerHTML = '';
-    for (const ch of '1234567890') { const b = el('button', 'key', ch); b.onclick = () => { digits = (digits.length >= 2 ? '' : digits) + ch; showCode(); }; nb.appendChild(b); }
+    for (let n = 1; n <= 10; n++) keyBtn(nb, String(n), () => { num = n; showPick(); });
+    const lb = $('letters'); lb.innerHTML = '';
+    for (const ch of L) keyBtn(lb, ch, () => { letters = (letters.length >= 2 ? '' : letters) + ch; if (letters.length === 1) digits = ''; showCode(); });
+    const nb2 = $('numbers2'); nb2.innerHTML = '';
+    for (const ch of '1234567890') keyBtn(nb2, ch, () => { digits = (digits.length >= 2 ? '' : digits) + ch; showCode(); });
   }
+  const cardMode = () => !st || !st.display || st.display.cards !== false;
+  async function loadSelection() {
+    try { sel = await api('/api/selection'); } catch (e) { return; }
+    $('pg-cat').textContent = sel.name.toUpperCase();
+    $('pg-num').textContent = `Page ${sel.page + 1} of ${sel.pages}`;
+    const ol = $('cardlist'); ol.innerHTML = '';
+    sel.cards.forEach((c) => {
+      const li = el('li', c.n === num ? 'on' : '');
+      const d = el('div'); d.append(el('div', 't', c.song.title), el('div', 'a', [c.song.artist, c.song.album].filter(Boolean).join(' · ')));
+      li.append(el('b', '', String(c.n)), d); li.onclick = () => { num = c.n; showPick(); };
+      ol.appendChild(li);
+    });
+    showPick();
+  }
+  function showPick() {
+    if (!cardMode()) return;
+    document.querySelectorAll('#numbers .key').forEach((b) => b.classList.toggle('on', +b.textContent === num));
+    document.querySelectorAll('#cardlist li').forEach((li, i) => li.classList.toggle('on', i + 1 === num));
+    const c = sel && sel.cards.find((x) => x.n === num);
+    $('code').textContent = num ? String(num) : '–';
+    $('code-song').textContent = c ? c.song.title + (c.song.artist ? ' · ' + c.song.artist : '') : num ? 'No card ' + num + ' on this page' : 'Pick a number';
+    codeSong = c ? { page: sel.page, n: num, title: c.song.title } : null;
+    $('add').disabled = !codeSong;
+  }
+  const turn = (delta) => safe(async () => { num = 0; sel = await post('/api/selection/flip', { delta }); selV = -1; await loadSelection(); });
+  $('pg-prev').onclick = turn(-1); $('pg-next').onclick = turn(1);
   function showCode() {
-    $('code').textContent = (letters || '–') + (digits || '–');
+    $('code2').textContent = (letters || '–') + (digits || '–');
     document.querySelectorAll('#letters .key').forEach((b) => b.classList.toggle('on', letters.includes(b.textContent)));
-    document.querySelectorAll('#numbers .key').forEach((b) => b.classList.toggle('on', digits.includes(b.textContent)));
+    document.querySelectorAll('#numbers2 .key').forEach((b) => b.classList.toggle('on', digits.includes(b.textContent)));
     codeSong = null; $('add').disabled = true;
-    $('code-song').textContent = letters && digits ? 'Looking…' : 'Pick a letter and a number';
+    $('code2-song').textContent = letters && digits ? 'Looking…' : 'Pick a letter and a number';
     clearTimeout(lookupT);
     if (letters && digits) lookupT = setTimeout(async () => {
-      try { codeSong = await api('/api/code/' + letters + digits); $('code-song').textContent = codeSong.title + (codeSong.artist ? ' · ' + codeSong.artist : ''); $('add').disabled = false; }
-      catch (e) { $('code-song').textContent = e.message; }
+      try { const s2 = await api('/api/code/' + letters + digits); codeSong = { code: s2.code, title: s2.title }; $('code2-song').textContent = s2.title + (s2.artist ? ' · ' + s2.artist : ''); $('add').disabled = false; }
+      catch (e) { $('code2-song').textContent = e.message; }
     }, 250);
   }
-  $('clear').onclick = () => { letters = digits = ''; showCode(); };
-  $('add').onclick = safe(async () => { if (!codeSong) return; await post('/api/pick', { code: codeSong.code }); toast(codeSong.code + ' is in the line'); letters = digits = ''; showCode(); refresh(); });
+  function modeChanged() {
+    $('cards-mode').classList.toggle('hidden', !cardMode());
+    $('codes-mode').classList.toggle('hidden', cardMode());
+    $('cardlist').classList.toggle('hidden', !cardMode());
+  }
+  $('clear').onclick = () => { letters = digits = ''; num = 0; showCode(); showPick(); };
+  $('add').onclick = safe(async () => {
+    if (!codeSong) return;
+    const body = codeSong.code ? { code: codeSong.code } : { page: codeSong.page, n: codeSong.n };
+    await post('/api/pick', body);
+    toast(codeSong.title + ' is in the line');
+    letters = digits = ''; num = 0; showCode(); showPick(); refresh();
+  });
 
   // ---------- line + search ----------
   function songRow(s, label, onClick, on) {
@@ -156,11 +202,20 @@
     $('s-user').value = s.source.jellyfin_user; $('s-folder').value = s.source.folder; kindFields();
     $('g-on').checked = s.guests.enabled; $('g-picks').value = s.guests.picks_per_hour; $('g-skip').value = s.guests.skip_votes;
     $('g-code').value = s.guests.join_code; $('g-order').value = s.guests.order; $('filler').value = s.filler;
+    $('cards-on').checked = s.cards !== false;
+    const cats = await api('/api/categories'), cs = $('cat'); cs.innerHTML = '';
+    cats.forEach((c) => { const o = el('option', '', (c.kind === 'genre' ? 'Genre: ' : c.kind === 'playlist' ? 'Playlist: ' : '') + c.name); o.value = c.id; cs.appendChild(o); });
+    cs.value = s.category;
     $('screens').textContent = s.screens.length ? 'Paired: ' + s.screens.map((x) => x.name).join(', ') : 'No TVs yet. The first TV pairs by itself.';
     const se = st.session; $('sess-state').textContent = se.active ? `Running: ${Math.ceil(se.left / 60)} min left (${se.phase})` : 'No session running';
   }
   function kindFields() { const f = $('s-kind').value === 'folder'; $('jf-fields').classList.toggle('hidden', f); $('folder-field').classList.toggle('hidden', !f); }
   $('s-kind').onchange = kindFields;
+  $('cards-save').onclick = safe(async () => {
+    await post('/api/admin/settings', { cards: $('cards-on').checked });
+    await post('/api/admin/category', { category: $('cat').value });
+    toast('Saved'); refresh();
+  });
   $('pin-go').onclick = safe(async () => { await post('/api/admin/login', { pin: $('pin').value }); $('pin').value = ''; loadOwner(); });
   $('logout').onclick = safe(async () => { await post('/api/admin/logout'); loadOwner(); });
   const cmd = (c) => safe(async () => { await post('/api/admin/command', { cmd: c }); toast('Sent to the TV'); });
@@ -178,5 +233,5 @@
     toast('Saved'); refresh();
   });
 
-  keys(); showCode(); refresh(); setInterval(refresh, 4000);
+  keys(); showCode(); refresh(); setInterval(refresh, 3000);
 })();

@@ -47,10 +47,29 @@ Every push to the `jukebox` branch builds `jukebox-tv.apk` (Actions → "Jukebox
 Open **Jukebox**, type the brain's address. The first TV pairs by itself; more TVs show a 4-digit code
 to enter on the phone (Owner → TVs). Menu button or holding OK goes back to the address screen.
 
-## TV remote
+## The TV
 
-◀ ▶ browse the CD carousel · OK open the album · ▲ ▼ pick a song · OK plays it next · Back closes.
+`/tv` is the 3D jukebox: you look through the cabinet's glass into the box. Every album is a caseless
+CD standing in a circular tray; when a song comes up, the robot arm puts the last CD back, the tray
+turns, and the arm lays the next CD on the turntable (the music starts when it lands). Under the
+window are the selection cards, ten per page.
+
+Remote: ◀ ▶ turn the card pages · ▲ ▼ choose a card · OK plays it next · Back clears.
 Play/pause and next on the remote work too.
+
+`/tv?look=classic` is the flat CD carousel (used automatically when the TV has no WebGL).
+
+## Selection cards (card mode)
+
+Owner → Selection cards: turn card mode on and choose what the cards show: All songs, Favorites,
+a Jellyfin genre or a Jellyfin playlist (e.g. a "Christmas" playlist). Phones then get page ◀ ▶
+(turns the pages on the TV for everyone) and number buttons 1–10. With card mode off, phones use
+album letters + song number (B7).
+
+## Credits
+
+Cabinet: “Wurlitzer Jukebox 412” by Osho (https://sketchfab.com/Crysis007-94), CC BY 4.0, shown with
+the jukebox's own name plate over the maker's logo. three.js (MIT).
 
 ## Codes
 

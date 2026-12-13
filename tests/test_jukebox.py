@@ -160,3 +160,26 @@ def test_jellyfin_mapping_and_url():
     assert url.startswith("http://jf:8096/Audio/abc/universal?") and "api_key=KEY" in url and "UserId=U" in url
     with pytest.raises(sources.SourceError):
         Jellyfin("", "")._get("/Users")
+
+
+def test_selection_pages_and_cards(b):
+    sel = b.selection()
+    assert sel["songs"] == 15 and sel["pages"] == 2 and len(sel["cards"]) == 10 and sel["cards"][0]["n"] == 1
+    assert b.flip(1)["page"] == 1 and len(b.selection()["cards"]) == 5
+    assert b.flip(1)["page"] == 0          # wraps around
+    assert b.flip(-1)["page"] == 1
+    assert b.card(1, 2)["id"] == "s21"     # page 2, card 2 = 12th song
+    with pytest.raises(brain_mod.BrainError):
+        b.card(1, 7)
+    b.vote(b.by_code("C5"), "favorite")
+    fav = b.set_category("favorites")
+    assert fav["songs"] == 1 and fav["page"] == 0 and fav["cards"][0]["song"]["id"] == "s24"
+    with pytest.raises(brain_mod.BrainError):
+        b.set_category("genre:Nope")
+
+
+def test_pick_by_page_and_number_api(b):
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    assert c.post("/api/selection/flip", json={"delta": 1}).json()["page"] == 1
+    r = c.post("/api/pick", json={"page": 1, "n": 3}).json()
+    assert r["song"]["id"] == "s22"

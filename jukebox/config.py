@@ -32,6 +32,9 @@ DEFAULTS: dict = {
         "skip_votes": 3,          # "vote skip" from this many phones skips the song; 0 = off
         "order": "votes",         # "votes" (most votes first) or "fifo" (first come, first served)
     },
+    # Card mode: the jukebox shows flip pages of selection cards from one category (e.g. a Christmas
+    # playlist); phones pick by page + number. Off: albums and codes like B7 only.
+    "cards": True,
     # When nobody picked anything: "shuffle" (whole collection) or "favorites".
     "filler": "shuffle",
     "no_repeat_minutes": 90,      # a song that played recently isn't picked again by shuffle

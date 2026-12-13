@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jukebox TV</title>
+<link rel="stylesheet" href="/static/j3d.css">
+<script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js","three/addons/":"/static/vendor/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<audio id="audio" preload="auto"></audio>
+
+<div id="loading" class="overlay"><div><div class="ring"></div><div class="title">Warming up the jukebox…</div><p id="loadmsg"></p></div></div>
+
+<div class="plate now-plate">
+  <div class="label"><span class="dot"></span><span id="why">NOW PLAYING</span></div>
+  <div id="title" class="title">Starting…</div>
+  <div id="sub" class="sub"></div>
+  <div class="bar"><span id="pos">0:00</span><div class="track"><div id="fill"></div></div><span id="dur">0:00</span></div>
+</div>
+<div class="plate next-plate">
+  <div class="label dim">UP NEXT</div>
+  <ol id="upnext"></ol>
+</div>
+<div class="plate join-plate">
+  <div><div class="join-big">Pick from your phone: page + number</div><div id="joinurl" class="join-small"></div><div class="hint"><kbd>◀ ▶</kbd> turn pages <kbd>▲ ▼</kbd> <kbd>OK</kbd> pick</div></div>
+  <img id="qr" alt="QR code to open the jukebox on a phone">
+</div>
+<div id="credit" class="credit"></div>
+
+<div id="pair" class="overlay hidden"><div><div class="title">Pair this TV</div><p>On your phone, open the jukebox → Owner → TVs, and enter</p><div id="paircode" class="bigcode">····</div><p id="pairmsg"></p></div></div>
+<div id="closed" class="overlay hidden"><div><div class="title">Closed for now</div></div></div>
+<div id="tap" class="overlay hidden"><button id="tapbtn" class="tapbtn">Press OK to start the music</button></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/tvcore.js"></script>
+<script type="module" src="/static/j3d.js"></script>
+<script>
+  // No WebGL or no modules: use the flat look.
+  setTimeout(function () { if (!window.J3D_OK) location.replace('/tv?look=classic'); }, 20000);
+</script>
+</body>
+</html>

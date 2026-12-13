@@ -79,8 +79,9 @@ def phone_page():
 
 
 @app.get("/tv")
-def tv_page():
-    return FileResponse(STATIC / "tv.html")
+def tv_page(look: str = ""):
+    """The 3D jukebox; /tv?look=classic is the flat carousel (used when WebGL isn't there)."""
+    return FileResponse(STATIC / ("tv.html" if look == "classic" else "jukebox3d.html"))
 
 
 @app.get("/apk")
@@ -170,7 +171,33 @@ def qr(text: str):
     return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/api/selection")
+def selection(page: int | None = None):
+    return B().selection(page)
+
+
+@app.post("/api/selection/flip")
+def flip(request: Request, response: Response, body: dict = Body(...)):
+    """Turn the selection pages on the TV (anyone, like a real jukebox)."""
+    joined_guest(request, response)
+    if "page" in body:
+        return B().flip(page=int(body["page"]))
+    return B().flip(delta=1 if int(body.get("delta", 1)) >= 0 else -1)
+
+
+@app.get("/api/categories")
+def categories():
+    return B().categories()
+
+
+@app.post("/api/admin/category", dependencies=[Depends(admin)])
+def set_category(body: dict = Body(...)):
+    return B().set_category(str(body.get("category", "all")))
+
+
 def _song(b, body: dict) -> dict:
+    if body.get("page") is not None and body.get("n") is not None:
+        return b.card(int(body["page"]), int(body["n"]))
     if body.get("code"):
         return b.by_code(body["code"])
     s = b.source().song(str(body.get("id", "")))
@@ -240,7 +267,8 @@ def _public_settings() -> dict:
     src = dict(s["source"])
     src["jellyfin_api_key"] = "••••" + src["jellyfin_api_key"][-4:] if src["jellyfin_api_key"] else ""
     b = B()
-    return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"],
+    return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"],
+            "category": b.st["display"].get("category", "all"),
             "no_repeat_minutes": s["no_repeat_minutes"], "session": b.session_settings(), "hours": b.hours_public(),
             "screens": [{"id": t[:8], **v} for t, v in b.st["screens"].items()]}
 
@@ -275,6 +303,8 @@ def set_settings(body: dict = Body(...)):
         if g.get("order") in ("votes", "fifo"):
             out["order"] = g["order"]
         changes["guests"] = out
+    if "cards" in body:
+        changes["cards"] = bool(body["cards"])
     if body.get("filler") in ("shuffle", "favorites"):
         changes["filler"] = body["filler"]
     if "no_repeat_minutes" in body:
@@ -357,6 +387,11 @@ def screen_progress(body: dict = Body(...), token: str = Depends(screen)):
 @app.get("/api/screen/albums")
 def screen_albums(token: str = Depends(screen)):
     return B().albums()
+
+
+@app.post("/api/screen/flip")
+def screen_flip(body: dict = Body(...), token: str = Depends(screen)):
+    return B().flip(delta=1 if int(body.get("delta", 1)) >= 0 else -1)
 
 
 @app.post("/api/screen/pick")

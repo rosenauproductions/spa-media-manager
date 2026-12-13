@@ -22,6 +22,8 @@ RATINGS = ("favorite", "less", "never")
 LESS_SKIP = 2 / 3
 KEEP_HISTORY = 300
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+PER_PAGE = 10           # selection cards on one flip page (phone buttons 1-10)
+CATEGORY_CACHE = 600    # seconds
 
 
 class BrainError(Exception):
@@ -63,9 +65,10 @@ class Brain:
         self.lock = threading.RLock()
         self.rand = random.random
         self.st = config.read_json(STATE, {})
+        self._cat_cache: dict[str, tuple[float, list]] = {}
         for k, v in (("requests", []), ("history", []), ("votes", {}), ("guests", {}), ("picks", {}),
                      ("skip_votes", []), ("commands", []), ("screens", {}), ("pairing", {}),
-                     ("session", {}), ("now", None)):
+                     ("session", {}), ("now", None), ("display", {"category": "all", "page": 0, "v": 0})):
             self.st.setdefault(k, v)
 
     # --- plumbing ---
@@ -110,6 +113,63 @@ class Brain:
             return None
         ids = [s["id"] for s in self.source().album_songs(albums[ai]["id"])]
         return f"{album_code(ai)}{ids.index(song['id']) + 1}" if song["id"] in ids else None
+
+    # --- selection cards: the category shown on the TV, in flip pages of 10 ---
+    def categories(self) -> list[dict]:
+        base = [{"id": "all", "name": "All songs", "kind": "all"}, {"id": "favorites", "name": "Favorites", "kind": "favorites"}]
+        try:
+            return base + self.source().categories()
+        except sources.SourceError:
+            return base
+
+    def category_songs(self, cid: str, now: float | None = None) -> list[dict]:
+        now = now or time.time()
+        if cid == "favorites":
+            return sorted(self.favorites(), key=lambda f: (f.get("artist") or "", f.get("album") or "", f.get("title") or ""))
+        hit = self._cat_cache.get(cid)
+        if hit and now - hit[0] < CATEGORY_CACHE:
+            return hit[1]
+        songs = [brief(s) for s in self.source().category_songs(cid)]
+        self._cat_cache[cid] = (now, songs)
+        return songs
+
+    def selection(self, page: int | None = None) -> dict:
+        d = self.st["display"]
+        cid = d.get("category", "all")
+        songs = self.category_songs(cid)
+        pages = max(1, -(-len(songs) // PER_PAGE))
+        p = (d.get("page", 0) if page is None else page) % pages
+        name = next((c["name"] for c in self.categories() if c["id"] == cid), cid) if cid not in ("all", "favorites") \
+            else {"all": "All songs", "favorites": "Favorites"}[cid]
+        cards = [{"n": i + 1, "song": s} for i, s in enumerate(songs[p * PER_PAGE:(p + 1) * PER_PAGE])]
+        return {"category": cid, "name": name, "page": p, "pages": pages, "songs": len(songs), "cards": cards,
+                "v": d.get("v", 0)}
+
+    def flip(self, delta: int = 0, page: int | None = None) -> dict:
+        with self.lock:
+            d = self.st["display"]
+            sel = self.selection()
+            d["page"] = ((sel["page"] + delta) if page is None else page) % sel["pages"]
+            d["v"] = d.get("v", 0) + 1
+            d["dir"] = 1 if (delta or 0) >= 0 else -1
+            self.save()
+        return self.selection()
+
+    def set_category(self, cid: str) -> dict:
+        if cid not in {c["id"] for c in self.categories()}:
+            raise BrainError("Unknown category")
+        with self.lock:
+            self._cat_cache.pop(cid, None)
+            self.st["display"] = {"category": cid, "page": 0, "v": self.st["display"].get("v", 0) + 1, "dir": 1}
+            self.save()
+        return self.selection()
+
+    def card(self, page: int, n: int) -> dict:
+        sel = self.selection(page)
+        c = next((c for c in sel["cards"] if c["n"] == n), None)
+        if c is None:
+            raise BrainError(f"Page {sel['page'] + 1} has no card {n}")
+        return c["song"]
 
     # --- guests ---
     def guest(self, gid: str, name: str | None = None) -> dict:
@@ -426,6 +486,7 @@ class Brain:
             "line": [{"rid": r["rid"], "song": r["song"], "name": r.get("name", ""), "votes": len(r["votes"]),
                       "mine": r["by"] == gid, "voted": gid in r["votes"]} for r in self.line()],
             "history": self.st["history"][:5],
+            "display": {**{k: self.st["display"].get(k) for k in ("category", "page", "v", "dir")}, "cards": s["cards"]},
             "guests": {k: s["guests"][k] for k in ("enabled", "picks_per_hour", "skip_votes", "order")}
             | {"join_code_needed": bool(s["guests"]["join_code"])},
             "session": self.session_public(),

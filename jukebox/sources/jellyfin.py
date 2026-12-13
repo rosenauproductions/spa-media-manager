@@ -111,6 +111,27 @@ class Jellyfin(Source):
     def random_songs(self, n: int = 20) -> list[dict]:
         return [song_from(i) for i in self._items(IncludeItemTypes="Audio", SortBy="Random", Limit=n)]
 
+    def categories(self) -> list[dict]:
+        out = []
+        genres = self._get("/Genres", {"UserId": self.user_id(), "IncludeItemTypes": "Audio,MusicAlbum",
+                                       "Recursive": "true", "SortBy": "SortName"}) or {}
+        out += [{"id": "genre:" + g["Name"], "name": g["Name"], "kind": "genre"} for g in genres.get("Items") or []]
+        out += [{"id": "playlist:" + p["Id"], "name": p["Name"], "kind": "playlist"}
+                for p in self._items(IncludeItemTypes="Playlist", SortBy="SortName")]
+        return out
+
+    def category_songs(self, cid: str) -> list[dict]:
+        order = "AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName"
+        if cid == "all":
+            items = self._items(IncludeItemTypes="Audio", SortBy=order, Limit=20000)
+        elif cid.startswith("genre:"):
+            items = self._items(IncludeItemTypes="Audio", Genres=cid[6:], SortBy=order, Limit=5000)
+        elif cid.startswith("playlist:"):
+            items = (self._get(f"/Playlists/{cid[9:]}/Items", {"UserId": self.user_id()}) or {}).get("Items") or []
+        else:
+            return []
+        return [song_from(i) for i in items if i.get("Type", "Audio") == "Audio"]
+
     def stream_url(self, song_id: str) -> str:
         """Jellyfin sends the file as it is when the TV can play it, else turns it into MP3."""
         q = urllib.parse.urlencode({

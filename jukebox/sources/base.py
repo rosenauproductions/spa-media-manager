@@ -35,6 +35,19 @@ class Source:
     def stream_url(self, song_id: str) -> str:
         raise NotImplementedError
 
+    def categories(self) -> list[dict]:
+        """Extra ways to fill the selection cards: [{id: "genre:Jazz", name: "Jazz", kind: "genre"}]."""
+        return []
+
+    def category_songs(self, cid: str) -> list[dict]:
+        """Songs for a category. "all" = every song, album by album."""
+        if cid == "all":
+            out = []
+            for a in self.albums():
+                out += self.album_songs(a["id"])
+            return out
+        return []
+
     def art(self, item_id: str, size: int = 500) -> tuple[bytes, str] | None:
         return None
 
