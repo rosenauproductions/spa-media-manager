@@ -209,3 +209,35 @@ def test_share_names_from_folders():
     assert n["artist"] == "Bing Crosby" and n["title"] == "White Christmas"
     n = parse_name("Ray Charles - Genius/01 What'd I Say.m4a")
     assert n["album_artist"] == "Ray Charles" and n["album"] == "Genius"
+
+
+def test_remote_source_lists_and_streams(tmp_path, monkeypatch):
+    import shutil
+    import urllib.request
+
+    import pytest
+
+    if not shutil.which("rclone"):
+        pytest.skip("rclone not installed")
+    from jukebox import config as jcfg
+    from jukebox.sources.remote import Remote
+
+    monkeypatch.setattr(jcfg, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(jcfg, "STATE_DIR", tmp_path / "data" / "state")
+    lib = tmp_path / "share" / "Music" / "Etta James" / "At Last!"
+    lib.mkdir(parents=True)
+    (lib / "01 - At Last.mp3").write_bytes(b"ID3" + bytes(range(256)) * 40)
+    (lib / "02 - Trust In Me.mp3").write_bytes(b"ID3" + b"x" * 500)
+    (lib / "folder.jpg").write_bytes(b"\xff\xd8 cover")
+    r = Remote("test share", {"type": "local"}, str(tmp_path / "share" / "Music"))
+    try:
+        albums = r.albums()
+        assert [(a["artist"], a["title"], a["songs"], a["has_art"]) for a in albums] == [("Etta James", "At Last!", 2, True)]
+        songs = r.album_songs(albums[0]["id"])
+        assert [s["title"] for s in songs] == ["At Last", "Trust In Me"]
+        assert r.art(albums[0]["id"])[0] == b"\xff\xd8 cover"
+        req = urllib.request.Request(r.song_proxy(songs[0]["id"]), headers={"Range": "bytes=3-6"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            assert resp.status == 206 and resp.read() == bytes([0, 1, 2, 3])
+    finally:
+        r.close()

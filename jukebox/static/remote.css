@@ -25,6 +25,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .big{height:62px;border-radius:31px;font-size:17px}
 .row .ghost.big{flex:0 0 96px}
 .field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--dim);margin:10px 0}
+.field textarea{border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:10px 12px;font:13px monospace}
 .field input,.field select{height:46px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:0 12px;font:15px inherit;font-family:inherit}
 .check{display:flex;gap:10px;align-items:center;margin:10px 0}
 h2{font-size:16px;margin:22px 0 8px}

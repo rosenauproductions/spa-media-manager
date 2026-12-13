@@ -92,3 +92,19 @@ Like the real changers: the CDs stand on edge in a carousel at the back (a secon
 top past ~200 albums). A C-shaped grabber closes on the disc's edge from both sides, lifts it out,
 swings it forward over its pivot and rolls it flat onto the turntable in front. The pivot has two
 axes (swing and roll) and the arm slides out to reach the upper ring.
+
+## Music sources
+
+Owner → Music source:
+
+- **Jellyfin**: address + API key. The TV streams straight from Jellyfin.
+- **Network share**: a shared folder on a Windows PC or NAS (SMB). Type the computer (or paste
+  `\\PC\Share`), the share and folder, and a Windows user and password. Names come from the
+  folders (Artist/Album/01 Title.mp3); covers from folder.jpg/cover.jpg. Top folders such as
+  *Christmas* show up as categories for the selection cards. Songs stream through the brain.
+- **Google Drive folder** (read-only): paste the folder link and the token from
+  `rclone authorize "drive"` (same as SpaCast's Drive import).
+- **Kodi**: Kodi's web remote address (Settings → Services → Control → allow HTTP), user, password.
+- **Folder or USB drive** on the brain's computer, or the **Demo library**.
+
+Rescan reads the whole library again (shares keep a saved list and refresh it every 6 hours).

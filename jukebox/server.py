@@ -11,7 +11,7 @@ import secrets
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import brain as brain_mod, config, sources
@@ -262,10 +262,14 @@ def logout(response: Response):
     return {"ok": True}
 
 
+SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")
+
+
 def _public_settings() -> dict:
     s = config.load()
     src = dict(s["source"])
-    src["jellyfin_api_key"] = "••••" + src["jellyfin_api_key"][-4:] if src["jellyfin_api_key"] else ""
+    for k in SECRET_KEYS:
+        src[k] = ("••••" + src[k][-4:] if k == "jellyfin_api_key" else "•••• (saved)") if src.get(k) else ""
     b = B()
     return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"],
             "category": b.st["display"].get("category", "all"),
@@ -284,10 +288,12 @@ def set_settings(body: dict = Body(...)):
     if "name" in body:
         changes["name"] = str(body["name"])[:40] or "Jukebox"
     if "source" in body:
-        src = {k: str(v).strip() for k, v in body["source"].items()
-               if k in ("kind", "jellyfin_url", "jellyfin_api_key", "jellyfin_user", "folder")}
-        if src.get("jellyfin_api_key", "").startswith("••••"):
-            src.pop("jellyfin_api_key")
+        src = {k: str(v).strip() for k, v in body["source"].items() if k in config.DEFAULTS["source"]}
+        if src.get("kind") not in (None, "jellyfin", "folder", "demo", "kodi", "smb", "gdrive"):
+            raise HTTPException(400, "Unknown source")
+        for k in SECRET_KEYS:
+            if src.get(k, "").startswith("••••"):
+                src.pop(k)
         changes["source"] = src
     if "guests" in body:
         g = body["guests"]
@@ -411,12 +417,48 @@ def screen_pick(body: dict = Body(...), token: str = Depends(screen)):
 
 
 @app.get("/media/{song_id}")
-def media(song_id: str, token: str = Depends(screen)):
+def media(song_id: str, request: Request, token: str = Depends(screen)):
     src = B().source()
+    up = src.song_proxy(song_id) if hasattr(src, "song_proxy") else None
+    if up:
+        return _proxy(up, request.headers.get("range"))
     p = src.file(song_id) if hasattr(src, "file") else None
     if not p or not p.exists():
         raise HTTPException(404, "Not found")
     return FileResponse(p)
+
+
+def _proxy(url: str, rng: str | None):
+    """Pass a song on from a share/Drive/Kodi, keeping byte ranges so the TV can seek."""
+    import urllib.request
+
+    req = urllib.request.Request(url)
+    if rng:
+        req.add_header("Range", rng)
+    try:
+        r = urllib.request.urlopen(req, timeout=60)
+    except urllib.error.HTTPError as e:
+        raise HTTPException(e.code if e.code in (404, 416) else 502, "Can't read the song")
+    except Exception:
+        raise HTTPException(502, "Can't reach the music")
+    headers = {k: r.headers[k] for k in ("Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified") if r.headers.get(k)}
+    headers.setdefault("Accept-Ranges", "bytes")
+
+    def body():
+        try:
+            while chunk := r.read(256 * 1024):
+                yield chunk
+        finally:
+            r.close()
+    return StreamingResponse(body(), status_code=r.status, headers=headers,
+                             media_type=r.headers.get("Content-Type") or "audio/mpeg")
+
+
+@app.post("/api/admin/source/rescan", dependencies=[Depends(admin)])
+def rescan_source():
+    src = B().source()
+    n = src.rescan() if hasattr(src, "rescan") else len(src.albums(refresh=True))
+    return {"albums": n}
 
 
 def main() -> None:

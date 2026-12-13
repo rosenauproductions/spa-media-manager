@@ -198,8 +198,9 @@
     if (!st.admin) return;
     settings = await api('/api/admin/settings');
     const s = settings;
-    $('s-kind').value = s.source.kind; $('s-url').value = s.source.jellyfin_url; $('s-key').value = s.source.jellyfin_api_key;
-    $('s-user').value = s.source.jellyfin_user; $('s-folder').value = s.source.folder; kindFields();
+    $('s-kind').value = s.source.kind;
+    Object.entries(SRC_FIELDS).forEach(([id, k]) => { $(id).value = s.source[k] || ''; });
+    kindFields();
     $('g-on').checked = s.guests.enabled; $('g-picks').value = s.guests.picks_per_hour; $('g-skip').value = s.guests.skip_votes;
     $('g-code').value = s.guests.join_code; $('g-order').value = s.guests.order; $('filler').value = s.filler;
     $('cards-on').checked = s.cards !== false;
@@ -209,7 +210,14 @@
     $('screens').textContent = s.screens.length ? 'Paired: ' + s.screens.map((x) => x.name).join(', ') : 'No TVs yet. The first TV pairs by itself.';
     const se = st.session; $('sess-state').textContent = se.active ? `Running: ${Math.ceil(se.left / 60)} min left (${se.phase})` : 'No session running';
   }
-  function kindFields() { const k = $('s-kind').value; $('jf-fields').classList.toggle('hidden', k !== 'jellyfin'); $('folder-field').classList.toggle('hidden', k !== 'folder'); }
+  function kindFields() {
+    const k = $('s-kind').value;
+    [['jf-fields', 'jellyfin'], ['folder-field', 'folder'], ['smb-fields', 'smb'], ['gd-fields', 'gdrive'], ['kodi-fields', 'kodi']]
+      .forEach(([id, kind]) => $(id).classList.toggle('hidden', k !== kind));
+  }
+  const SRC_FIELDS = { 's-url': 'jellyfin_url', 's-key': 'jellyfin_api_key', 's-user': 'jellyfin_user', 's-folder': 'folder',
+    's-host': 'share_host', 's-path': 'share_path', 's-suser': 'share_user', 's-spass': 'share_pass',
+    's-gfolder': 'drive_folder', 's-gtoken': 'drive_token', 's-kurl': 'kodi_url', 's-kuser': 'kodi_user', 's-kpass': 'kodi_pass' };
   $('s-kind').onchange = kindFields;
   $('cards-save').onclick = safe(async () => {
     await post('/api/admin/settings', { cards: $('cards-on').checked });
@@ -224,10 +232,13 @@
   $('sess-stop').onclick = safe(async () => { await api('/api/admin/session', { method: 'DELETE' }); loadOwner(); });
   $('pair-go').onclick = safe(async () => { const r = await post('/api/admin/pair', { code: $('pair-code').value.trim() }); toast(r.name + ' is paired'); $('pair-code').value = ''; loadOwner(); });
   $('s-save').onclick = safe(async () => {
-    await post('/api/admin/settings', { source: { kind: $('s-kind').value, jellyfin_url: $('s-url').value, jellyfin_api_key: $('s-key').value, jellyfin_user: $('s-user').value, folder: $('s-folder').value } });
+    const source = { kind: $('s-kind').value };
+    Object.entries(SRC_FIELDS).forEach(([id, k]) => { source[k] = $(id).value; });
+    await post('/api/admin/settings', { source });
     albumsLoaded = false; $('albums').innerHTML = ''; toast('Saved'); $('s-test').click();
   });
   $('s-test').onclick = async () => { $('s-msg').textContent = 'Checking…'; try { const r = await api('/api/admin/source/test'); $('s-msg').textContent = `Connected${r.server ? ' to ' + r.server : ''}: ${r.albums} albums`; } catch (e) { $('s-msg').textContent = e.message; } };
+  $('s-rescan').onclick = async () => { $('s-msg').textContent = 'Reading the whole library…'; try { const r = await post('/api/admin/source/rescan'); $('s-msg').textContent = `Found ${r.albums} albums`; albumsLoaded = false; } catch (e) { $('s-msg').textContent = e.message; } };
   $('g-save').onclick = safe(async () => {
     await post('/api/admin/settings', { guests: { enabled: $('g-on').checked, picks_per_hour: +$('g-picks').value, skip_votes: +$('g-skip').value, join_code: $('g-code').value, order: $('g-order').value }, filler: $('filler').value });
     toast('Saved'); refresh();

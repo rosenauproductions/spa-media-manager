@@ -73,14 +73,29 @@
       <button id="pair-go" class="primary">Add this TV</button>
       <div id="screens" class="small dim"></div>
       <h2>Music source</h2>
-      <label class="field">Source<select id="s-kind"><option value="jellyfin">Jellyfin</option><option value="folder">Music folder</option><option value="demo">Demo library (made-up albums)</option></select></label>
+      <label class="field">Source<select id="s-kind"><option value="jellyfin">Jellyfin</option><option value="smb">Network share (Windows PC / NAS)</option><option value="gdrive">Google Drive folder</option><option value="kodi">Kodi</option><option value="folder">Folder or USB drive on the brain's computer</option><option value="demo">Demo library (made-up albums)</option></select></label>
       <div id="jf-fields">
         <label class="field">Jellyfin address<input id="s-url" placeholder="http://192.168.68.127:8096"></label>
         <label class="field">API key (Jellyfin → Dashboard → API Keys)<input id="s-key"></label>
         <label class="field">Jellyfin user (empty = first admin)<input id="s-user"></label>
       </div>
       <label class="field hidden" id="folder-field">Folder on the brain's computer<input id="s-folder"></label>
-      <div class="row"><button id="s-save" class="primary">Save</button><button id="s-test" class="ghost">Test</button></div>
+      <div id="smb-fields" class="hidden">
+        <label class="field">Computer (name or address, or paste \\PC\Share)<input id="s-host" placeholder="PLEX-HP or 192.168.68.127"></label>
+        <label class="field">Share and folder<input id="s-path" placeholder="Music"></label>
+        <label class="field">Windows user name<input id="s-suser" autocomplete="off"></label>
+        <label class="field">Password<input id="s-spass" type="password" autocomplete="off"></label>
+      </div>
+      <div id="gd-fields" class="hidden">
+        <label class="field">Drive folder link<input id="s-gfolder" placeholder="https://drive.google.com/drive/folders/…"></label>
+        <label class="field">Token: on a computer run <code>rclone authorize "drive"</code>, sign in, paste what it prints<textarea id="s-gtoken" rows="3"></textarea></label>
+      </div>
+      <div id="kodi-fields" class="hidden">
+        <label class="field">Kodi address (Settings → Services → Control → allow HTTP)<input id="s-kurl" placeholder="192.168.68.50:8080"></label>
+        <label class="field">Kodi user<input id="s-kuser" autocomplete="off"></label>
+        <label class="field">Kodi password<input id="s-kpass" type="password" autocomplete="off"></label>
+      </div>
+      <div class="row"><button id="s-save" class="primary">Save</button><button id="s-test" class="ghost">Test</button><button id="s-rescan" class="ghost">Rescan</button></div>
       <p id="s-msg" class="small dim"></p>
       <h2>Guests</h2>
       <label class="check"><input id="g-on" type="checkbox"> Guests can pick songs</label>

@@ -82,7 +82,7 @@ class Remote(Source):
         super().__init__()
         self.label = label
         self.section = section
-        self.path = path.strip("/")
+        self.path = path.rstrip("/")
         self.key = _id(json.dumps(section, sort_keys=True) + self.path)
         self.conf = config.DATA_DIR / "rclone" / f"{self.key}.conf"
         self.index_file = config.STATE_DIR / f"index-{self.key}.json"
@@ -283,7 +283,7 @@ def smb(host: str, user: str, password: str, path: str) -> Remote:
     section = {"type": "smb", "host": host, "user": user or "guest"}
     if password:
         section["pass"] = obscure(password)
-    r = Remote(f"\\\\{host}", section, path.replace("\\", "/"))
+    r = Remote(f"\\\\{host}", section, path.replace("\\", "/").strip("/"))
     r.kind = "smb"
     return r
 
