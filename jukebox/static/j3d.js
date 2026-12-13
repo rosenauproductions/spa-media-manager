@@ -60,8 +60,14 @@ const QUALITY = {
   high: { lines: 1080, shadows: true, lights: true, fps: 60 },
   medium: { lines: 720, shadows: true, lights: true, fps: 60 },
   low: { lines: 540, shadows: false, lights: false, fps: 30 },
+  // for very weak chips: smaller picture, and while nothing moves (no arm, no card flip) it only
+  // redraws 8 times a second for the spinning disc and lights
+  still: { lines: 432, shadows: false, lights: false, fps: 24, idle: 8 },
 };
 let qualityPick = 'auto', quality = IS_TV ? 'medium' : 'high';
+function startQuality() {   // old, weak graphics chips start at the lightest setting
+  return /SGX|Mali-[34]\d\d|Adreno \(TM\) [23]\d\d/i.test(gpuName()) ? 'still' : IS_TV ? 'medium' : 'high';
+}
 function applyQuality() {
   const q = QUALITY[quality];
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, q.lines / Math.max(1, innerHeight)));
@@ -75,7 +81,7 @@ function setQualityPick(pick) {
   pick = QUALITY[pick] || pick === 'auto' ? pick : 'auto';
   if (pick === qualityPick) return;
   qualityPick = pick;
-  quality = pick === 'auto' ? (IS_TV ? 'medium' : 'high') : pick;
+  quality = pick === 'auto' ? startQuality() : pick;
   fpsWatch.since = performance.now();
   applyQuality();
 }
@@ -88,7 +94,7 @@ function watchSpeed(now) {   // frames per second, and "auto" steps down when it
   fpsWatch.frames = 0; fpsWatch.t0 = now;
   const cap = QUALITY[quality].fps;
   if (qualityPick === 'auto' && now - fpsWatch.since > 6000 && fpsWatch.fps < cap * 0.6) {
-    const down = { high: 'medium', medium: 'low' }[quality];
+    const down = { high: 'medium', medium: 'low', low: 'still' }[quality];
     if (down) { quality = down; fpsWatch.since = now; applyQuality(); }
   }
   core.diag = { fps: fpsWatch.fps, quality, pick: qualityPick, gpu: gpuName(), size: `${renderer.domElement.width}x${renderer.domElement.height}` };
@@ -409,6 +415,7 @@ function setLights(style) {
   fill.intensity = style === 'dim' ? 0.2 : 0.6;
 }
 setLights('bubbler');
+quality = startQuality();
 applyQuality();
 
 // ---------- the disc track (a loop like a changer's carousel, stretched) ----------
@@ -974,13 +981,14 @@ let lastDraw = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
-  const cap = QUALITY[quality].fps;
+  const q = QUALITY[quality], busy = tweens.size > 0 || flipping || Math.abs(camFocusTarget - camFocus) > 0.002;
+  const cap = q.idle && !busy ? q.idle : q.fps;
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
   lastDraw = now;
   watchSpeed(now);
   if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
   runTweens(now);
-  const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000); lastFrame = now;
+  const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
   if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
   if (fxTick) fxTick(now / 1000, dt);
   snowTick(now / 1000, dt);

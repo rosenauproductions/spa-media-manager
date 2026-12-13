@@ -285,7 +285,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
-QUALITIES = ("auto", "high", "medium", "low")
+QUALITIES = ("auto", "high", "medium", "low", "still")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
 SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")
 
