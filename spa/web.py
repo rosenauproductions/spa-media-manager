@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -33,6 +33,7 @@ async def lifespan(_app):
         drive.start()
         spotify.watcher.start()
         optimize.start()
+        votes.tracker.start()
     yield
 
 
@@ -142,13 +143,46 @@ def queue_add(body: dict = Body(...)):
     uris = body.get("uris") or []
     if not uris:
         bad("Nothing to add")
+    if body.get("play_now") and len(uris) == 1:
+        votes.tracker.chosen()
     music.queue_add(uris, bool(body.get("play_now")))
     return {"ok": True}
+
+
+@app.get("/api/music/history")
+def music_history():
+    """The song playing now and the few before it, with their votes."""
+    v = votes.all_votes()
+    items = votes.history(4)
+    with contextlib.suppress(Exception):
+        st = music.status()
+        cur = st["song"]
+        if cur and not cur["stream"] and (not items or items[0]["file"] != cur["file"]):
+            items = [{**{k: cur.get(k) for k in ("file", "title", "artist", "album", "duration")}, "at": None}] + items[:3]
+        if cur and items and items[0]["file"] == cur["file"]:
+            items[0]["now"] = True
+    return [{**i, "rating": (v.get(i["file"]) or {}).get("rating")} for i in items[:4]]
+
+
+@app.post("/api/music/vote")
+def music_vote(request: Request, body: dict = Body(...)):
+    user = (request.state.user or {}).get("username", "")
+    try:
+        return votes.vote(str(body.get("file") or ""), body.get("rating") or None, user,
+                          {k: body[k] for k in ("title", "artist", "album") if body.get(k)})
+    except ValueError as e:
+        bad(str(e))
+
+
+@app.get("/api/music/votes")
+def music_votes():
+    return sorted(({"file": f, **x} for f, x in votes.all_votes().items()), key=lambda x: -x.get("at", 0))
 
 
 @app.post("/api/music/queue/{op}")
 def queue_op(op: str, body: dict = Body(default={})):
     if op == "play":
+        votes.tracker.chosen()
         music.queue_play(body["pos"])
     elif op == "remove":
         music.queue_remove(body["pos"])

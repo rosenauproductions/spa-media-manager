@@ -32,7 +32,7 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 | Tab | What it does |
 | --- | --- |
-| **Music** | Now playing, play/pause/skip, volume, shuffle/repeat, the queue. |
+| **Music** | Now playing, play/pause/skip, volume, shuffle/repeat, the queue. **Rate what's playing**: the current song and the last 3, each with ❤️ Favorite (adds it to the Favorites playlist), 👎 Play less (skipped 2 times in 3) and 🚫 Never again (always skipped). A song you start yourself always plays. **All votes** lists and clears them. |
 | **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, **sort** (title, artist, album, folder, genre, year, recently added, length; album/artist/folder views group songs with Play and Select per group), play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. **Album artwork**: albums with no art get a cover found online (iTunes / MusicBrainz). The album's own art always comes first; **Change** fixes a wrong match, **Use local artwork** forces the album's own art. Found covers are saved as `cover-spacast.jpg`, so your files are never changed. |
 | **Playlists** | Music playlists: play, shuffle, rename, remove songs. |
 | **Radio** | Internet radio and stream links. Tap to play, or add them to playlists. |

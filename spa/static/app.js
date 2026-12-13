@@ -177,6 +177,7 @@ VIEWS.music = (v) => {
   vol.addEventListener("change", () => api("/api/music/volume", { body: { volume: +vol.value } }));
   const queueList = h("ul", { class: "list" });
   const noteEl = h("div", { class: "small warn" });
+  const rate = rateCard();
 
   v.append(
     h("div", { class: "card" },
@@ -187,6 +188,7 @@ VIEWS.music = (v) => {
       h("div", { class: "row" }, h("span", {}, "🔈"), h("div", { class: "grow" }, vol), h("span", {}, "🔊")),
       h("div", { class: "row small", style: "margin-top:8px" }, h("label", { class: "row" }, rnd, "Shuffle"),
         h("label", { class: "row" }, rep, "Repeat"), noteEl)),
+    rate.card,
     h("div", { class: "card" },
       h("div", { class: "row" }, h("h2", { class: "grow" }, "Up next"),
         btn("Save as playlist", async () => {
@@ -222,11 +224,62 @@ VIEWS.music = (v) => {
     const outs = s.outputs.filter((o) => o.enabled).map((o) => o.name);
     noteEl.textContent = outs.length ? "Playing on: " + outs.join(", ") : "";
     const key = s.song ? s.song.file + s.song.pos : "";
-    if (key !== lastSong) { lastSong = key; loadQueue(); }
+    if (key !== lastSong) { lastSong = key; loadQueue(); setTimeout(rate.load, 2500); }
   };
   VIEWS.music.update(); loadQueue();
   spotifyCard(v);
 };
+
+// ---------------- Song votes: rate what just played ----------------
+const VOTES = { favorite: ["❤️", "Favorite"], less: ["👎", "Play less"], never: ["🚫", "Never again"] };
+function rateCard() {
+  const list = h("ul", { class: "list" });
+  const card = h("div", { class: "card" },
+    h("div", { class: "row" }, h("h2", { class: "grow", style: "margin:0" }, "Rate what's playing"), btn("All votes", votesModal, "sm")),
+    h("p", { class: "small muted" }, "❤️ adds it to the Favorites playlist. 👎 skips it 2 times out of 3. 🚫 always skips it. Tap again to clear. A song you start yourself always plays."),
+    list);
+  async function load() {
+    const items = await api("/api/music/history").catch(() => null);
+    if (!items || !card.isConnected) return;
+    list.innerHTML = "";
+    if (!items.length) list.append(h("li", { class: "muted" }, "Songs from your library show up here as they play."));
+    for (const t of items) {
+      const vb = (k) => h("button", { class: "btn sm vote" + (t.rating === k ? " on" : ""), title: VOTES[k][1], "aria-label": VOTES[k][1], "aria-pressed": String(t.rating === k),
+        onclick: async () => { const r = t.rating === k ? null : k;
+          await act(() => api("/api/music/vote", { body: { file: t.file, rating: r, title: t.title, artist: t.artist, album: t.album } }),
+            r ? `${VOTES[r][0]} ${VOTES[r][1]}: ${t.title}` : "Vote cleared"); load(); } }, VOTES[k][0]);
+      list.append(h("li", { class: t.now ? "now" : "" },
+        h("div", { class: "t" }, h("b", {}, t.title), h("div", { class: "small muted" }, [t.now ? "Playing now" : ago(t.at), t.artist].filter(Boolean).join(" · "))),
+        h("div", { class: "row vote-row" }, vb("favorite"), vb("less"), vb("never"))));
+    }
+  }
+  load();
+  const t = setInterval(() => (card.isConnected ? load() : clearInterval(t)), 20000);
+  return { card, load };
+}
+function ago(ts) {
+  if (!ts) return "";
+  const m = Math.round((Date.now() / 1000 - ts) / 60);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+}
+async function votesModal() {
+  const list = h("ul", { class: "list" });
+  const draw = async () => {
+    const all = await api("/api/music/votes").catch(() => []);
+    list.innerHTML = "";
+    if (!all.length) list.append(h("li", { class: "muted" }, "No votes yet."));
+    for (const k of Object.keys(VOTES)) {
+      const group = all.filter((x) => x.rating === k);
+      if (!group.length) continue;
+      list.append(h("li", { class: "lib-group" }, h("b", { class: "grow" }, `${VOTES[k][0]} ${VOTES[k][1]} (${group.length})`)));
+      for (const x of group) list.append(h("li", {},
+        h("div", { class: "t" }, h("b", {}, x.title || x.file.split("/").pop()), h("div", { class: "small muted" }, [x.artist, x.by ? "by " + x.by : "", ago(x.at)].filter(Boolean).join(" · "))),
+        btn("Clear", async () => { await act(() => api("/api/music/vote", { body: { file: x.file, rating: null } }), "Vote cleared"); draw(); }, "sm")));
+    }
+  };
+  modal((close) => [h("h2", {}, "Song votes"), list, h("div", { class: "row end" }, btn("Close", close))]);
+  draw();
+}
 
 // ---------------- Optimize videos for this Pi ----------------
 async function optimizeCard(v, disp) {
@@ -467,7 +520,7 @@ VIEWS.library = async (v) => {
       listEl.append(h("li", {}, cb,
         h("div", { class: "t", style: "cursor:pointer", onclick: async () => {
           await act(() => api("/api/music/queue/add", { body: { uris: [t.file], play_now: true } }), "Playing"); pollStatus(); } },
-          h("b", {}, (t.track && (sortBy === "album" || sortBy === "folder") ? t.track + ". " : "") + t.title),
+          h("b", {}, (t.track && (sortBy === "album" || sortBy === "folder") ? t.track + ". " : "") + t.title + (rated[t.file] ? " " + VOTES[rated[t.file]][0] : "")),
           h("div", { class: "small muted" }, [...sub, sortBy === "year" ? "" : t.year, sortBy === "genre" ? "" : t.genre].filter(Boolean).join(" · "))),
         h("span", { class: "small muted" }, fmtTime(t.duration)),
         h("a", { class: "btn sm", href: "/api/music/download?file=" + encodeURIComponent(t.file), download: "" }, "⬇")));
@@ -481,7 +534,12 @@ VIEWS.library = async (v) => {
       j.status === "running" ? "⏳" : j.status === "done" ? "✓" : "⚠"), h("div", { class: "t" }, h("div", {}, j.message), h("div", { class: "muted" }, j.kind === "zip" ? "🗜 " + j.url : j.url)))));
     if (jobs.some((j) => j.status === "running") && state.tab === "library") setTimeout(() => { loadJobs(); load(); }, 3000);
   }
-  async function load() { items = await api("/api/music/library").catch(() => []); draw(); }
+  let rated = {};
+  async function load() {
+    [items, rated] = await Promise.all([api("/api/music/library").catch(() => []),
+      api("/api/music/votes").then((l) => Object.fromEntries(l.map((x) => [x.file, x.rating]))).catch(() => ({}))]);
+    draw();
+  }
   api("/api/music/playlists").then((pls) => pls.forEach((p) => ytAdd.append(h("option", { value: p.name }, "Add to: " + p.name)))).catch(() => {});
   load(); loadJobs();
   artworkCard(v);
