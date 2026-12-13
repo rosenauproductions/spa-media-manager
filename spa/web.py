@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes, power, autoplay
+from . import session, sleep, recovery, appointments
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -36,6 +37,10 @@ async def lifespan(_app):
         votes.tracker.start()
         power.watcher.start()
         autoplay.start()
+        session.start_thread()
+        sleep.start_thread()
+        recovery.watchdog.start()
+        appointments.start_thread()
     yield
 
 
@@ -113,7 +118,10 @@ def music_status():
 
 @app.post("/api/music/control")
 def music_control(action: str = Body(..., embed=True)):
-    music.control(action)
+    if action in ("play", "pause", "toggle") and (config.load_settings().get("playback") or {}).get("fade", True):
+        music.smooth_control(action)
+    else:
+        music.control(action)
     return music.status()
 
 
@@ -155,6 +163,113 @@ def queue_add(body: dict = Body(...)):
         votes.tracker.chosen()
     music.queue_add(uris, bool(body.get("play_now")))
     return {"ok": True}
+
+
+# ---------------- massage session timer ----------------
+@app.get("/api/session")
+def session_get():
+    return {**session.public(), "settings": session.settings(), "next": appointments.next_up()}
+
+
+@app.post("/api/session")
+def session_post(body: dict = Body(...)):
+    try:
+        a = body.get("action")
+        if a == "start":
+            return session.start(int(body.get("minutes", 60)))
+        if a == "extend":
+            return session.extend(int(body.get("minutes", 10)))
+        if a == "stop":
+            return session.stop(fade=body.get("fade", True) is not False)
+    except (ValueError, music.MusicError) as e:
+        bad(str(e))
+    bad("Unknown action")
+
+
+@app.put("/api/session/settings")
+def session_settings(body: dict = Body(...)):
+    return session.save_settings(body)
+
+
+# ---------------- sleep schedule ----------------
+@app.get("/api/sleep")
+def sleep_get():
+    return sleep.public()
+
+
+@app.put("/api/sleep")
+def sleep_put(body: dict = Body(...)):
+    try:
+        sleep.save_settings(body)
+    except (ValueError, TypeError) as e:
+        bad(f"Check the times: {e}")
+    threading_apply(sleep.apply)
+    return sleep.public()
+
+
+@app.post("/api/sleep/now")
+def sleep_now(body: dict = Body(...)):
+    threading_apply(lambda: sleep.set_now(bool(body.get("awake"))))
+    return {"ok": True}
+
+
+@app.post("/api/sleep/tv-test")
+def sleep_tv_test(body: dict = Body(...)):
+    ok = sleep.cec("on" if body.get("on", True) else "off")
+    return {"ok": ok}
+
+
+def threading_apply(fn) -> None:
+    import threading
+
+    threading.Thread(target=fn, daemon=True).start()
+
+
+# ---------------- playback feel + auto recovery ----------------
+@app.get("/api/music/playback")
+def playback_get():
+    pb = config.load_settings().get("playback") or {}
+    xf = 0
+    try:
+        xf = music.status()["crossfade"]
+    except music.MusicError:
+        pass
+    return {"fade": pb.get("fade", True), "crossfade": xf}
+
+
+@app.put("/api/music/playback")
+def playback_put(body: dict = Body(...)):
+    if "fade" in body:
+        config.save_settings({"playback": {"fade": bool(body["fade"])}})
+    if "crossfade" in body:
+        music.set_crossfade(int(body["crossfade"]))
+    return playback_get()
+
+
+@app.get("/api/system/recovery")
+def system_recovery():
+    return {"events": list(reversed(recovery.events()))}
+
+
+# ---------------- appointments ----------------
+@app.get("/api/appointments")
+def appointments_get():
+    return appointments.public()
+
+
+@app.put("/api/appointments")
+def appointments_put(body: dict = Body(...)):
+    try:
+        appointments.save_settings(body)
+    except ValueError as e:
+        bad(str(e))
+    threading_apply(appointments.refresh)
+    return appointments.public()
+
+
+@app.post("/api/appointments/refresh")
+def appointments_refresh():
+    return appointments.refresh()
 
 
 @app.get("/api/music/autoplay")
@@ -1508,7 +1623,7 @@ async def restore(file: UploadFile = File(...)):
 
 class _QuietPolls:
     """Keep the journal readable (and the SD card happy): skip the every-2-seconds status polls."""
-    NOISY = ("/api/music/status", "/api/system/health", "/api/music/history", "/api/signage/display", "/api/system/update-status")
+    NOISY = ("/api/music/status", "/api/system/health", "/api/music/history", "/api/signage/display", "/api/system/update-status", "/api/session")
 
     def filter(self, record) -> bool:
         msg = record.getMessage()

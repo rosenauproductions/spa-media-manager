@@ -60,7 +60,7 @@ render() {  # render TEMPLATE DEST
 [ "$SPA_USER" != root ] || { echo "Run as a normal user with sudo, not as root."; exit 1; }
 
 # ---------------------------------------------------------------- packages
-PKGS="fonts-dejavu-core mpv mpd mpc ffmpeg python3-venv python3-pip git alsa-utils avahi-daemon network-manager iw rclone fake-hwclock curl unattended-upgrades"
+PKGS="fonts-dejavu-core v4l-utils mpv mpd mpc ffmpeg python3-venv python3-pip git alsa-utils avahi-daemon network-manager iw rclone fake-hwclock curl unattended-upgrades"
 missing=""
 for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
 if [ -n "$missing" ]; then
@@ -383,6 +383,9 @@ fi
 
 # ---------------------------------------------------------------- services
 say "Services"
+# Auto recovery: if the music player crashes, systemd brings it back.
+mkdir -p /etc/systemd/system/mpd.service.d
+printf '[Service]\nRestart=always\nRestartSec=3\n' > /etc/systemd/system/mpd.service.d/spacast-restart.conf
 for u in spa-web.service spa-player.service spa-update.service spa-hotspot.service spa-hotspot.timer \
          spa-remote.service spa-remote-quick.service; do
   render "$APP/system/$u" "/etc/systemd/system/$u"

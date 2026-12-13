@@ -175,6 +175,10 @@ def resolve(data: dict, now: dt.datetime | None = None) -> dict:
     today = now.date()
     if data.get("blank"):
         return {"source": "blank", "label": "Screen blanked", "items": []}
+    from . import sleep
+
+    if sleep.screen_asleep():
+        return {"source": "blank", "label": "Screen blanked", "items": [], "sleep": True}
 
     ov = data.get("override")
     if ov:

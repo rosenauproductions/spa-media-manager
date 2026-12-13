@@ -209,6 +209,9 @@ class Player:
         self.nowplaying.start_thread()
         self.stats_check = 0.0
         self.stats_base: tuple[float, int] | None = None
+        self.last_alive = 0.0
+        self.session_check = 0.0
+        self.session_text = ""
 
     def announce(self) -> None:
         """Briefly show how to reach the admin page at boot and whenever the network changes.
@@ -382,6 +385,7 @@ class Player:
                 steps = [(("ok" if t == "Screen" else s), t) for s, t in steps]
                 shown = 1.0
             self.show_splash(splash.render(w, h, steps=steps, progress=shown))
+            self.alive()
             if finished:
                 break
             time.sleep(1)
@@ -409,9 +413,53 @@ class Player:
             steps, prog = splash.update_steps(st, splash.system_stats())
             self.show_splash(splash.render(w, h, steps=steps, progress=prog,
                                            subtitle="Updating… keep it plugged in"))
+            self.alive()
             time.sleep(2)
         self.idle_sig = ""
         return True
+
+    # --- auto recovery: tell systemd we're alive (WatchdogSec restarts a frozen player) ---
+    def alive(self) -> None:
+        now = time.monotonic()
+        if now - getattr(self, "last_alive", 0.0) < 5:
+            return
+        self.last_alive = now
+        addr = os.environ.get("NOTIFY_SOCKET")
+        if not addr:
+            return
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            s.sendto(b"WATCHDOG=1", "\0" + addr[1:] if addr.startswith("@") else addr)
+            s.close()
+        except OSError:
+            pass
+
+    # --- massage session: small "time left" in the corner, if turned on ---
+    def session_osd(self) -> None:
+        now = time.time()
+        if now - getattr(self, "session_check", 0.0) < 3:
+            return
+        self.session_check = now
+        try:
+            from . import session
+
+            p = session.public()
+            text = ""
+            if p.get("active") and p.get("show_on_tv") and self.idle_sig != "blank":
+                m = max(0, p["left"]) // 60
+                text = f"{{\\an3}}{{\\fs26}}{{\\bord2}}{{\\alpha&H40&}}{m} min" if m >= 1 else "{\\an3}{\\fs26}{\\bord2}{\\alpha&H40&}<1 min"
+            if text != getattr(self, "session_text", ""):
+                self.session_text = text
+                self.mpv.command("osd-overlay", 3, "ass-events" if text else "none", text)
+            from . import appointments
+
+            nxt = appointments.tv_text() if self.idle_sig != "blank" else ""
+            nxt = "{\\an9}{\\fs24}{\\bord2}{\\alpha&H30&}" + nxt.replace("{", "(").replace("}", ")") if nxt else ""
+            if nxt != getattr(self, "appt_text", ""):
+                self.appt_text = nxt
+                self.mpv.command("osd-overlay", 4, "ass-events" if nxt else "none", nxt)
+        except Exception as e:
+            log.debug("session osd: %s", e)
 
     # --- FPS meter ---
     def prop(self, name: str):
@@ -537,6 +585,8 @@ class Player:
         self.stats_base = None
         idle_seen = 0
         while True:
+            self.alive()
+            self.session_osd()
             if splash.update_status():
                 return "changed"
             # mpv has nothing loaded (a lost end-file, or the screen dropped out): move on, don't sit
@@ -579,6 +629,7 @@ class Player:
             log.warning("startup screen: %s", e)
         while not self.stopping:
             try:
+                self.alive()
                 self.ensure_mpv()
                 if self.update_screen():
                     continue
@@ -588,6 +639,8 @@ class Player:
                 if not items:
                     self.idle_screen(plan["label"])
                     for _ in range(5):
+                        self.alive()
+                        self.session_osd()
                         time.sleep(1)
                         if self.plan_signature() != sig or splash.update_status():
                             break

@@ -44,6 +44,11 @@ def run_once(wait: float = 120) -> str | None:
     s = settings()
     if not s["enabled"] or FLAG.exists():
         return None
+    from . import sleep
+
+    if not sleep.awake():
+        log.info("autoplay: closed hours (sleep schedule), staying quiet")
+        return None
     deadline = time.time() + wait
     while True:
         try:

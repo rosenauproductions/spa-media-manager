@@ -163,3 +163,7 @@ pre.log { background: #0a1214; padding: 10px; border-radius: 10px; max-height: 5
 .vote-row { gap: 6px; flex-wrap: nowrap; }
 .btn.vote { min-width: 40px; padding: 6px 8px; opacity: .55; filter: grayscale(.7); }
 .btn.vote.on { opacity: 1; filter: none; border-color: var(--accent2, #4fb3a0); background: var(--panel2); }
+
+.session-left { font-size: 34px; font-weight: 700; margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
+label.row { flex-wrap: nowrap; align-items: flex-start; }
+label.row > input[type=checkbox] { flex: none; margin-top: 3px; }

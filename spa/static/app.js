@@ -296,11 +296,13 @@ VIEWS.music = (v) => {
         btn("⏹", () => control("stop")), rep),
       h("div", { class: "row" }, h("span", {}, "🔈"), h("div", { class: "grow" }, vol), h("span", {}, "🔊")),
       h("div", { class: "row small", style: "margin-top:8px" }, modeNote, noteEl)),
+    sessionCard(),
     rate.card,
     autoplayCard(),
+    playbackCard(),
     h("div", { class: "card" },
       h("div", { class: "row" }, h("h2", { class: "grow" }, "Up next"),
-        btn("⤮ Mix up the list", async () => { await act(() => api("/api/music/shuffle-queue", { body: {} }), "Mixed up"); loadQueue(); }),
+        btn("⤮ Mix up", async () => { await act(() => api("/api/music/shuffle-queue", { body: {} }), "Mixed up"); loadQueue(); }, "sm"),
         btn("Save as playlist", async () => {
           const name = prompt("Playlist name"); if (!name) return;
           await act(() => api("/api/music/playlists", { body: { name, from_queue: true } }), "Saved");
@@ -354,6 +356,73 @@ function autoplayCard() {
     if (!sel.value) sel.value = "queue";
     sel.onchange = () => act(() => api("/api/music/autoplay", { method: "PUT", body: sel.value === "off" ? { enabled: false } : { enabled: true, source: sel.value } }), "Saved");
   }).catch(() => card.remove());
+  return card;
+}
+
+// ---------------- Massage session timer ----------------
+function fmtLeft(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  return hh ? `${hh}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${mm}:${String(ss).padStart(2, "0")}`; }
+function sessionCard() {
+  const body = h("div");
+  const card = h("div", { class: "card" }, h("h2", {}, "⏱ Session timer"), body);
+  let data = null, shownAt = 0, lastKey = "";
+  const post = async (b, msg) => { await act(() => api("/api/session", { body: b }), msg); load(); };
+  const PHASE = { fade_in: "Easing the music in…", playing: "", wind_down: "Winding down: the music is getting softer", fade_out: "Fading out…" };
+  function draw() {
+    const d = data;
+    if (!d) return;
+    if (d.active) {
+      const left = d.left - (Date.now() - shownAt) / 1000;
+      const key = "a";
+      if (key !== lastKey) {
+        lastKey = key; body.innerHTML = "";
+        body.append(h("div", { class: "session-left" }), h("div", { class: "progress" }, h("div")), h("p", { class: "small muted session-phase" }),
+          h("div", { class: "row" }, btn("+5 min", () => post({ action: "extend", minutes: 5 }, "Added 5 minutes")),
+            btn("+10 min", () => post({ action: "extend", minutes: 10 }, "Added 10 minutes")),
+            h("span", { class: "grow" }), btn("End now (fade out)", () => post({ action: "stop" }, "Fading out"))));
+      }
+      body.querySelector(".session-left").textContent = fmtLeft(left) + " left";
+      body.querySelector(".progress > div").style.width = Math.min(100, (1 - left / (d.minutes * 60)) * 100) + "%";
+      body.querySelector(".session-phase").textContent = `${d.minutes} min session` + (PHASE[d.phase] ? " · " + PHASE[d.phase] : "");
+      return;
+    }
+    const key = "i" + JSON.stringify(d.next || null);
+    if (key === lastKey) return;
+    lastKey = key; body.innerHTML = "";
+    if (d.next) body.append(h("div", { class: "notice good row" }, h("span", { class: "grow" }, (d.next.in_progress ? "Now: " : "Next: ") + d.next.label + ` (${d.next.minutes} min)`),
+      btn(`Start ${d.next.in_progress ? "" : d.next.minutes + " min"}`.trim() || "Start", () => post({ action: "start", minutes: d.next.minutes }, "Session started"), "primary sm")));
+    body.append(h("p", { class: "small muted" }, "Plays music for the whole massage: eases in, gets softer near the end, then fades out and stops."),
+      h("div", { class: "row", style: "flex-wrap:wrap" }, ...[30, 45, 60, 75, 90, 120].map((m) =>
+        btn(`${m} min`, () => post({ action: "start", minutes: m }, `${m} minute session started`), m === 60 ? "primary" : ""))),
+      h("details", {}, h("summary", { class: "small muted" }, "Fades and the TV"), sessionSettings(d.settings)));
+  }
+  async function load() { data = await api("/api/session").catch(() => null); shownAt = Date.now(); if (!data) return card.remove(); draw(); }
+  load();
+  const t = setInterval(() => { if (!card.isConnected) return clearInterval(t); draw(); if ((Date.now() - shownAt) > 15000) load(); }, 1000);
+  return card;
+}
+function sessionSettings(st) {
+  const num = (k, min, max) => h("input", { type: "number", min, max, value: st[k], style: "width:80px" });
+  const fi = num("fade_in", 0, 120), wd = num("wind_down", 0, 30), wt = num("wind_to", 10, 100), fo = num("fade_out", 0, 180);
+  const tv = h("input", { type: "checkbox", checked: st.show_on_tv });
+  return h("div", {}, field("Ease in (seconds)", fi), field("Get softer for the last … minutes", wd), field("…down to (% of the volume)", wt),
+    field("Final fade out (seconds)", fo), h("label", { class: "row" }, tv, "Show the time left small in a corner of the TV"),
+    h("div", { class: "row end" }, btn("Save", () => act(() => api("/api/session/settings", { method: "PUT",
+      body: { fade_in: +fi.value, wind_down: +wd.value, wind_to: +wt.value, fade_out: +fo.value, show_on_tv: tv.checked } }), "Saved"), "primary")));
+}
+// ---------------- How music plays: crossfade, soft pause ----------------
+function playbackCard() {
+  const xf = h("input", { type: "range", min: 0, max: 12, step: 1, value: 0 });
+  const xfl = h("span", { class: "small muted" });
+  const fade = h("input", { type: "checkbox" });
+  const card = h("div", { class: "card" }, h("h2", {}, "How songs change"),
+    field("Blend songs into each other (crossfade)", h("div", { class: "row" }, h("div", { class: "grow" }, xf), xfl)),
+    h("label", { class: "row" }, fade, "Soft pause and play (short fade instead of a hard stop)"));
+  const show = () => (xfl.textContent = +xf.value ? `${xf.value} s` : "off");
+  api("/api/music/playback").then((p) => { xf.value = p.crossfade; fade.checked = p.fade; show(); }).catch(() => card.remove());
+  xf.oninput = show;
+  xf.onchange = () => act(() => api("/api/music/playback", { method: "PUT", body: { crossfade: +xf.value } }), "Saved");
+  fade.onchange = () => act(() => api("/api/music/playback", { method: "PUT", body: { fade: fade.checked } }), "Saved");
   return card;
 }
 
@@ -1284,14 +1353,72 @@ VIEWS.admin = async (v) => {
   const reload = () => { v.innerHTML = ""; VIEWS.admin(v); };
   const sub = VIEWS.admin.sub || "general";
   const tabs = h("div", { class: "tabs2" });
-  for (const [id, label] of [["general", "General"], ["monitor", "Monitor"], ["network", "Wi-Fi & remote"], ["users", "Users"], ["drive", "Google Drive"], ["app", "Install app"], ["logs", "Logs"]])
+  for (const [id, label] of [["general", "General"], ["hours", "Hours & bookings"], ["monitor", "Monitor"], ["network", "Wi-Fi & remote"], ["users", "Users"], ["drive", "Google Drive"], ["app", "Install app"], ["logs", "Logs"]])
     tabs.append(h("button", { class: sub === id ? "on" : "", onclick: () => { VIEWS.admin.sub = id; reload(); } }, label));
   v.append(tabs);
+
+  if (sub === "hours") {
+    const sl = await api("/api/sleep").catch(() => null);
+    const ap = await api("/api/appointments").catch(() => null);
+    if (sl) {
+      const en = h("input", { type: "checkbox", checked: sl.enabled });
+      const wake = h("input", { type: "time", value: sl.wake }), slp = h("input", { type: "time", value: sl.sleep });
+      const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+      const days = DAYS.map((d, i) => h("input", { type: "checkbox", checked: sl.days.includes(i), value: i }));
+      const mus = h("input", { type: "checkbox", checked: sl.music }), scr = h("input", { type: "checkbox", checked: sl.screen });
+      const tvp = h("input", { type: "checkbox", checked: sl.tv_power });
+      const when = sl.next_change ? new Date(sl.next_change).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
+      v.append(h("div", { class: "card" }, h("h2", {}, "🌙 Open hours (sleep schedule)"),
+        h("div", { class: "notice " + (sl.awake ? "good" : "") }, sl.awake ? "Open now" : "Sleeping now",
+          sl.override ? " (changed by hand)" : "", when ? ` · ${sl.awake ? "closes" : "opens"} ${when}` : ""),
+        h("label", { class: "row" }, en, "Use open hours"),
+        h("div", { class: "row" }, field("Opens", wake), field("Closes", slp)),
+        h("div", { class: "row small", style: "flex-wrap:wrap" }, ...days.map((cb, i) => h("label", { class: "row" }, cb, DAYS[i]))),
+        h("p", { class: "small muted" }, "Outside open hours:"),
+        h("label", { class: "row" }, mus, "Music fades out (and comes back at opening time)"),
+        h("label", { class: "row" }, scr, "TV picture goes black"),
+        h("label", { class: "row" }, tvp, "TV switches to standby and back on (HDMI-CEC)",
+          sl.cec ? "" : h("span", { class: "small warn" }, " · arrives with the next update")),
+        h("p", { class: "small muted" }, "HDMI-CEC needs it turned on in the TV's settings (Anynet+, SimpLink, Bravia Sync, …). Try it:"),
+        h("div", { class: "row" }, btn("TV off", () => act(() => api("/api/sleep/tv-test", { body: { on: false } }), "Sent")),
+          btn("TV on", () => act(() => api("/api/sleep/tv-test", { body: { on: true } }), "Sent")),
+          h("span", { class: "grow" }),
+          btn(sl.awake ? "Sleep now" : "Wake up now", () => act(() => api("/api/sleep/now", { body: { awake: !sl.awake } }), "OK").then(() => setTimeout(reload, 1500))),
+          btn("Save", () => act(() => api("/api/sleep", { method: "PUT", body: { enabled: en.checked, wake: wake.value, sleep: slp.value,
+            days: days.filter((c) => c.checked).map((c) => +c.value), music: mus.checked, screen: scr.checked, tv_power: tvp.checked } }), "Saved").then(reload), "primary"))));
+    }
+    if (ap) {
+      const url = h("input", { type: "url", placeholder: "https://…/calendar.ics", value: ap.ics_url });
+      const show = h("select", {}, h("option", { value: "full" }, "Time and appointment name"), h("option", { value: "time" }, "Time only"));
+      show.value = ap.show;
+      const tv = h("input", { type: "checkbox", checked: ap.on_tv }), auto = h("input", { type: "checkbox", checked: ap.auto_session });
+      const list = h("ul", { class: "list" }, ...(ap.upcoming.length ? ap.upcoming.map((e) => h("li", {}, h("div", { class: "t" },
+        h("b", {}, new Date(e.start).toLocaleDateString([], { weekday: "short" }) + " " + e.label), h("div", { class: "small muted" }, `${e.minutes} min`))))
+        : [h("li", { class: "muted" }, ap.ics_set ? "No appointments in the next two weeks." : "Add your calendar link to see appointments here.")]));
+      v.append(h("div", { class: "card" }, h("h2", {}, "📅 Appointments"),
+        h("p", { class: "small muted" }, "Paste your booking calendar's private iCal (.ics) link. Google Calendar: Settings → your calendar → “Secret address in iCal format”. Square, Acuity, Vagaro, MassageBook and Calendly have one too (look for calendar sync / subscribe)."),
+        field("Calendar link", url), field("Show", show),
+        h("label", { class: "row" }, tv, "Show “Next: 3:00 PM” small on the TV in the hour before"),
+        h("label", { class: "row" }, auto, "Start the session timer when an appointment begins (its length)"),
+        ap.error ? h("p", { class: "small warn" }, "Last check: " + ap.error) : ap.fetched ? h("p", { class: "small muted" }, "Checked " + new Date(ap.fetched * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " (every 10 min)") : "",
+        h("div", { class: "row end" }, btn("Check now", () => act(() => api("/api/appointments/refresh", { body: {} }), "Checked").then(reload)),
+          btn("Save", () => act(() => api("/api/appointments", { method: "PUT", body: { ics_url: url.value, show: show.value, on_tv: tv.checked, auto_session: auto.checked } }), "Saved").then(() => setTimeout(reload, 2500)), "primary")),
+        h("h3", {}, "Coming up"), list,
+        h("p", { class: "small muted" }, "The link stays on SpaCast. Names show only on your phone unless you choose otherwise; on the TV pick “Time only” if clients can see the screen.")));
+    }
+  }
 
   if (sub === "monitor") {
     const tiles = h("div", { class: "mon-grid" });
     const warn = h("div");
     const svc = h("div", { class: "row small", style: "flex-wrap:wrap" });
+    const fixes = h("ul", { class: "list small" });
+    api("/api/system/recovery").then((r) => {
+      if (!r.events.length) fixes.append(h("li", { class: "muted" }, "Nothing needed fixing. SpaCast restarts stuck music, a frozen screen player or a crashed service by itself and lists it here."));
+      for (const e of r.events.slice(0, 15)) fixes.append(h("li", {}, h("div", { class: "t" },
+        h("span", { class: e.level === "warn" ? "warn" : "" }, e.what + (e.fix ? " → " + e.fix : "")),
+        h("div", { class: "muted" }, new Date(e.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })))));
+    }).catch(() => {});
     const hist = { temp: [], fps: [], load: [], volts: [] };
     const gb = (b) => (b / 1073741824).toFixed(1) + " GB", mb = (b) => Math.round(b / 1048576) + " MB";
     const spark = (arr, lo, hi) => {
@@ -1356,7 +1483,7 @@ VIEWS.admin = async (v) => {
     }
     v.append(h("div", { class: "card" }, h("h2", {}, "Monitor"),
       h("p", { class: "small muted" }, "Live, updates every 3 seconds. Graphs show the time this page has been open."),
-      warn, tiles, dips, h("h3", {}, "Services"), svc,
+      warn, tiles, dips, h("h3", {}, "Services"), svc, h("h3", {}, "Auto-fixes"), fixes,
       h("p", { class: "small muted" }, "Under-voltage means the power supply or cable is too weak (use the official 5.1 V 2.5 A supply). The soft temperature limit slows the Pi to keep it cool.")));
     await tick();
     const timer = setInterval(async () => { if (!(await tick())) clearInterval(timer); }, 3000);

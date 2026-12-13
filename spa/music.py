@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import time
 import threading
 
 from mpd import MPDClient, CommandError
@@ -86,6 +87,7 @@ def status() -> dict:
         "queue_length": int(st.get("playlistlength", 0)),
         "song": _track({k: _first(v) for k, v in song.items()}) if song else None,
         "updating": "updating_db" in st,
+        "crossfade": int(st.get("xfade", 0) or 0),
         "outputs": [
             {"id": int(o["outputid"]), "name": o["outputname"], "enabled": o["outputenabled"] == "1"}
             for o in outs
@@ -110,6 +112,38 @@ def control(action: str) -> None:
             c.stop()
         else:
             raise MusicError(f"Unknown action {action}")
+
+
+def set_crossfade(seconds: int) -> None:
+    with mpd() as c:
+        c.crossfade(max(0, min(12, int(seconds))))
+
+
+def smooth_control(action: str, seconds: float = 1.2) -> None:
+    """Pause and play with a short fade instead of a hard cut (volume is put back afterwards)."""
+    try:
+        st = status()
+    except MusicError:
+        return control(action)
+    playing = st["state"] == "play"
+    if action == "toggle":
+        action = "pause" if playing else "play"
+    vol = st["volume"]
+    if vol <= 0 or (action == "pause" and not playing) or (action == "play" and playing) or action not in ("pause", "play"):
+        return control(action)
+    steps = 8
+    if action == "pause":
+        for i in range(1, steps + 1):
+            set_volume(int(vol * (1 - i / steps)))
+            time.sleep(seconds / steps)
+        control("pause")
+        set_volume(vol)
+    else:
+        set_volume(0)
+        control("play")
+        for i in range(1, steps + 1):
+            time.sleep(seconds / steps)
+            set_volume(int(vol * i / steps))
 
 
 def set_volume(v: int) -> None:

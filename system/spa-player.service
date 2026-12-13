@@ -13,6 +13,9 @@ ExecStart=@APP@/.venv/bin/python -m spa.player
 ExecStopPost=-@APP@/.venv/bin/python -m spa.splash --fb auto
 Restart=always
 RestartSec=3
+# Auto recovery: the player checks in every few seconds; if it freezes, systemd restarts it.
+WatchdogSec=120
+NotifyAccess=main
 TTYPath=/dev/tty1
 StandardInput=tty-force
 StandardOutput=journal

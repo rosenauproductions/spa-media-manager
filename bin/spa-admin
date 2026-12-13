@@ -20,6 +20,10 @@ case "$cmd" in
     echo "Shutting down… wait for “Safe to unplug”" > /run/spacast-splash
     later "systemctl poweroff"; echo "Shutting down…" ;;
   restart-player) systemctl restart spa-player.service; echo "Screen player restarted" ;;
+  restart-service)
+    # Auto recovery: only these services.
+    case "${1:-}" in mpd|spa-spotify|owntone|spa-player) systemctl restart "$1.service"; echo "$1 restarted" ;;
+      *) die "not allowed" ;; esac ;;
   set-time)
     [[ ${1:-} =~ ^[0-9]{10}$ ]] || die "bad time"
     date -s "@$1" >/dev/null && { command -v fake-hwclock >/dev/null && fake-hwclock save force; }

@@ -32,13 +32,23 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 | Tab | What it does |
 | --- | --- |
-| **Music** | Now playing, play/pause/skip, volume, shuffle/repeat, the queue. **Rate what's playing**: the current song and the last 3, each with ❤️ Favorite (adds it to the Favorites playlist), 👎 Play less (skipped 2 times in 3) and 🚫 Never again (always skipped). A song you start yourself always plays. **All votes** lists and clears them. |
+| **Music** | Now playing, play/pause/skip, volume, **random order** and repeat buttons, the queue (**Mix up** reorders what's coming). **Rate what's playing**: the current song and the last 3, each with ❤️ Favorite (adds it to the Favorites playlist), 👎 Play less (skipped 2 times in 3) and 🚫 Never again (always skipped). A song you start yourself always plays. **All votes** lists and clears them. |
 | **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, **sort** (title, artist, album, folder, genre, year, recently added, length; album/artist/folder views group songs with Play and Select per group), play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. **Album artwork**: albums with no art get a cover found online (iTunes / MusicBrainz). The album's own art always comes first; **Change** fixes a wrong match, **Use local artwork** forces the album's own art. Found covers are saved as `cover-spacast.jpg`, so your files are never changed. |
 | **Playlists** | Music playlists: play, shuffle, rename, remove songs. |
 | **Radio** | Internet radio and stream links. Tap to play, or add them to playlists. |
 | **Screen** | Videos and images: upload, download, enable/disable, date windows, per-item times, video playlists, schedules, "play now", skip, blank screen. |
 | **Speakers** | Choose the **primary speakers**: the 3.5 mm jack, any Sonos speakers, or both. Also has Sonos volumes and Spotify. |
 | **Admin** | Updates, **Monitor** (temperature, overheating/power warnings, CPU, memory, storage, video FPS, services), Wi-Fi, hotspot, remote access, users, Google Drive, sound card, clock, backup, logs, reboot. |
+
+**Session timer (Music tab):** tap 30–120 min. The music eases in, gets softer in the last minutes and fades out at the end, then the volume is put back for next time. **+5 / +10 min** and **End now** while it runs. Optional: the time left, small in a corner of the TV.
+
+**Appointments (Admin → Hours & bookings):** paste your booking calendar's private iCal (.ics) link (Google Calendar, Square, Acuity, Vagaro, MassageBook, Calendly…). The Music tab shows who's next with a one-tap **Start** for its length; optionally "Next: 3:00 PM" on the TV in the hour before, and the session timer can start by itself when an appointment begins. Choose **Time only** if clients can see the TV.
+
+**Open hours (Admin → Hours & bookings):** outside them the music fades out, the TV goes black and (with HDMI-CEC turned on in the TV) the TV goes to standby; at opening time it all comes back. **Sleep now / Wake up now** overrides until the next change.
+
+**How songs change (Music tab):** crossfade between songs (0–12 s) and soft pause/play.
+
+**Auto recovery:** stuck music is skipped and then the music player restarted; a frozen screen player is restarted by systemd; crashed services come back by themselves; old half-finished uploads are cleaned up and low storage is flagged. Everything it did is listed in **Admin → Monitor → Auto-fixes**.
 
 **Videos never make sound.** Music owns the speakers.
 
