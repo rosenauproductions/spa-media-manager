@@ -28,3 +28,19 @@ def test_framebuffer_16_and_32_bit(tmp_path, monkeypatch):
         else:
             b, g, r = data[0], data[1], data[2]
         assert abs(r - splash.BG[0]) < 9 and abs(g - splash.BG[1]) < 9 and abs(b - splash.BG[2]) < 9
+
+
+def test_boot_progress(monkeypatch):
+    from spa import sysinfo
+    monkeypatch.setattr(sysinfo, "ip_addresses", lambda: ["192.168.1.5"])
+    monkeypatch.setattr(sysinfo, "hotspot_status", lambda: {"active": False, "wifi": "netplan-wlan0-Home"})
+    monkeypatch.setattr(splash, "_enabled", lambda u: u != "owntone")
+    st = {"mpd": "activating", "spa-web": "inactive", "spa-spotify": "activating", "raspotify": "activating", "owntone": "inactive"}
+    steps, p1, done = splash.boot_steps(3, st)
+    assert not done and ("ok", "Wi-Fi Home · 192.168.1.5") in steps and 0 < p1 < 1
+    st.update({"mpd": "active", "spa-web": "active"})
+    steps, p2, done = splash.boot_steps(5, st)
+    assert done and p2 > p1                      # Spotify isn't waited for
+    assert any(t.startswith("AirPlay") and s == "off" for s, t in steps)
+    img = splash.render(1280, 720, steps=steps, progress=p2)
+    assert img.size == (1280, 720)

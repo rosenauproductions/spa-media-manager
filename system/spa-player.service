@@ -1,6 +1,6 @@
 [Unit]
 Description=SpaCast screen player (HDMI; video sound off unless turned on)
-After=systemd-user-sessions.service
+After=systemd-user-sessions.service spa-boot.service
 Conflicts=getty@tty1.service
 
 [Service]

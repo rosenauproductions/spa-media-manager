@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -17,24 +18,45 @@ from . import idlescreen
 BG = (14, 33, 37)  # one flat colour: the boot logo's border is filled with the top-left pixel
 
 
-def render(w: int = 1280, h: int = 720, message: str = "") -> Image.Image:
+def render(w: int = 1280, h: int = 720, message: str = "", steps: list | None = None, progress: float | None = None) -> Image.Image:
     img = Image.new("RGB", (w, h), BG)
     s = h / 720
     glow = Image.new("L", (w, h), 0)
+    up = steps is not None or progress is not None  # make room for the progress list
+    ly, ty, sy, by = (.31, .52, .595, .67) if up else (.40, .66, .765, .83)
     r = int(260 * s)
-    ImageDraw.Draw(glow).ellipse([w // 2 - r, int(h * .42) - r, w // 2 + r, int(h * .42) + r], fill=70)
+    ImageDraw.Draw(glow).ellipse([w // 2 - r, int(h * ly) - r, w // 2 + r, int(h * ly) + r], fill=70)
     glow = glow.filter(ImageFilter.GaussianBlur(int(110 * s)))
     img.paste(Image.new("RGB", (w, h), (36, 96, 88)), (0, 0), glow)
     d = ImageDraw.Draw(img)
     try:
         logo = Image.open(idlescreen.logo_path()).convert("RGBA")
-        logo.thumbnail((int(250 * s), int(250 * s)))
-        img.paste(logo, (w // 2 - logo.width // 2, int(h * .40) - logo.height // 2), logo)
+        logo.thumbnail((int(220 * s if up else 250 * s),) * 2)
+        img.paste(logo, (w // 2 - logo.width // 2, int(h * ly) - logo.height // 2), logo)
     except OSError:
         pass
-    d.text((w // 2, int(h * .66)), "SpaCast", font=idlescreen.font(int(76 * s), True), fill=idlescreen.WHITE, anchor="mm")
-    d.text((w // 2, int(h * .765)), "Music and Video", font=idlescreen.font(int(30 * s)), fill=idlescreen.TEAL, anchor="mm")
-    if message:
+    d.text((w // 2, int(h * ty)), "SpaCast", font=idlescreen.font(int((64 if up else 76) * s), True), fill=idlescreen.WHITE, anchor="mm")
+    d.text((w // 2, int(h * sy)), "Music and Video", font=idlescreen.font(int((26 if up else 30) * s)), fill=idlescreen.TEAL, anchor="mm")
+    if progress is not None:
+        bw, bh, y = int(460 * s), max(4, int(6 * s)), int(h * by)
+        d.rounded_rectangle([w // 2 - bw // 2, y, w // 2 + bw // 2, y + bh], radius=bh // 2, fill=(32, 58, 62))
+        fill = int(bw * max(0.0, min(1.0, progress)))
+        if fill > bh:
+            d.rounded_rectangle([w // 2 - bw // 2, y, w // 2 - bw // 2 + fill, y + bh], radius=bh // 2, fill=idlescreen.TEAL)
+    if steps:
+        # two tidy columns of "✓ Music player" lines under the bar
+        f = idlescreen.font(int(17 * s))
+        col_w, line_h = int(340 * s), int(28 * s)
+        cols = 2 if len(steps) > 3 else 1
+        per = -(-len(steps) // cols)
+        x0 = w // 2 - (col_w * cols) // 2
+        y0 = int(h * by) + int(26 * s)
+        for i, (state, text) in enumerate(steps):
+            x, y = x0 + (i // per) * col_w, y0 + (i % per) * line_h
+            mark, colour = {"ok": ("✓", idlescreen.TEAL), "wait": ("○", idlescreen.MUTED), "warn": ("!", (232, 180, 90)), "off": ("–", (90, 110, 110))}[state]
+            d.text((x, y), mark, font=f, fill=colour)
+            d.text((x + int(24 * s), y), text, font=f, fill=idlescreen.WHITE if state == "ok" else idlescreen.MUTED)
+    elif message:
         d.text((w // 2, int(h * .88)), message, font=idlescreen.font(int(24 * s)), fill=idlescreen.MUTED, anchor="mm")
     return img
 
@@ -64,13 +86,13 @@ def _fb_info(fb: str) -> tuple[int, int, int, int]:
     return w, h, bpp, stride
 
 
-def to_framebuffer(message: str = "", fb: str = "/dev/fb0") -> bool:
+def to_framebuffer(message: str = "", fb: str = "/dev/fb0", img: Image.Image | None = None) -> bool:
     """Draw the splash straight on the HDMI screen (works whenever mpv isn't holding it)."""
     try:
         w, h, bpp, stride = _fb_info(fb)
     except (OSError, ValueError):
         return False
-    img = render(w, h, message)
+    img = img.resize((w, h)) if img is not None else render(w, h, message)
     if bpp == 32:
         raw = img.convert("RGBX").tobytes("raw", "BGRX")
         row = w * 4
@@ -90,6 +112,89 @@ def to_framebuffer(message: str = "", fb: str = "/dev/fb0") -> bool:
 
 
 MESSAGE_FILE = Path("/run/spacast-splash")
+
+
+# ---- boot progress: what's starting, shown until the essentials are up ----
+def _active(units: list[str]) -> dict:
+    import subprocess
+
+    try:
+        out = subprocess.run(["systemctl", "is-active", *units], capture_output=True, text=True, timeout=4).stdout.split()
+    except Exception:
+        out = []
+    return {u: (out[i] if i < len(out) else "unknown") for i, u in enumerate(units)}
+
+
+def _enabled(unit: str) -> bool:
+    import subprocess
+
+    try:
+        return subprocess.run(["systemctl", "is-enabled", "--quiet", unit], timeout=4).returncode == 0
+    except Exception:
+        return False
+
+
+def boot_steps(elapsed: float, state: dict | None = None) -> tuple[list, float, bool]:
+    """Returns (steps, progress 0..1, done). Waits for network (up to 25 s), music and the web app."""
+    from . import sysinfo
+
+    spotify = "spa-spotify" if Path("/usr/local/bin/go-librespot").exists() else "raspotify"
+    units = ["mpd", "spa-web", spotify, "owntone"]
+    st = state if state is not None else _active(units)
+    ips = sysinfo.ip_addresses()
+    hs = sysinfo.hotspot_status() if not ips or ips == ["10.42.0.1"] else {"active": False, "wifi": None}
+    if not hs.get("wifi") and ips:
+        hs = sysinfo.hotspot_status()
+    steps = [("ok", "Storage and settings")]
+    if hs.get("active"):
+        steps.append(("warn", "Hotspot on: join Wi-Fi “SpaCast”"))
+        net_done = True
+    elif ips:
+        name = (hs.get("wifi") or "").removeprefix("netplan-wlan0-")
+        steps.append(("ok", f"Wi-Fi {name} · {ips[0]}" if name else f"Network · {ips[0]}"))
+        net_done = True
+    else:
+        net_done = elapsed > 25
+        steps.append(("warn" if net_done else "wait", "No Wi-Fi yet (hotspot in ~2 min)" if net_done else "Connecting to Wi-Fi…"))
+    def svc(unit, label, needed=True):
+        a = st.get(unit, "unknown")
+        if a == "active":
+            return ("ok", label), True
+        if not needed and not _enabled(unit):
+            return ("off", label + " (off)"), True
+        if a == "failed":
+            return ("warn", label + " (problem)"), True
+        return ("wait", label + "…"), not needed
+    parts = [svc("mpd", "Music player"), svc("spa-web", "Admin page"),
+             svc(spotify, "Spotify", needed=False), svc("owntone", "AirPlay speakers", needed=False)]
+    steps += [p[0] for p in parts]
+    steps.append(("wait", "Screen"))
+    ready = [s for s, _ in steps if s in ("ok", "off", "warn")]
+    done = net_done and all(p[1] for p in parts)
+    return steps, len(ready) / len(steps), done
+
+
+def boot(limit: float = 45, interval: float = 0.8) -> int:
+    """Show startup progress on the TV, then return so the screen player can take over."""
+    t0 = time.time()
+    shown = 0.0
+    while True:
+        elapsed = time.time() - t0
+        steps, prog, done = boot_steps(elapsed)
+        shown = max(shown, prog)  # never go backwards
+        if (done and elapsed > 3) or elapsed > limit:  # at least 3 s, so it can be read
+            steps = [(("ok" if t == "Screen" else s), t) for s, t in steps]
+            to_framebuffer(img=render(1280, 720, steps=steps, progress=1.0))
+            return 0
+        to_framebuffer(img=render(1280, 720, steps=steps, progress=shown))
+        time.sleep(interval)
+
+
+def _uptime() -> float:
+    try:
+        return float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 1e9
 
 
 def auto_message() -> str:
@@ -114,13 +219,21 @@ def main(argv=None) -> int:
     ap.add_argument("--tga")
     ap.add_argument("--png")
     ap.add_argument("--fb", nargs="?", const="", default=None, metavar="MESSAGE")
+    ap.add_argument("--boot", action="store_true", help="show startup progress until the essentials are up")
     a = ap.parse_args(argv)
     if a.tga:
         save_tga(Path(a.tga))
     if a.png:
         render(1920, 1080, "Starting…").save(a.png)
+    if a.boot:
+        return boot()
     if a.fb is not None:
-        to_framebuffer(auto_message() if a.fb == "auto" else a.fb)
+        if a.fb == "auto" and _uptime() < 120 and not MESSAGE_FILE.exists():
+            # just after the startup progress: keep showing it rather than jump to a plain splash
+            steps, _, _ = boot_steps(999)
+            to_framebuffer(img=render(1280, 720, steps=steps, progress=0.97))
+        else:
+            to_framebuffer(auto_message() if a.fb == "auto" else a.fb)
     return 0
 
 

@@ -277,12 +277,12 @@ fi
 
 # ---------------------------------------------------------------- services
 say "Services"
-for u in spa-web.service spa-player.service spa-update.service spa-hotspot.service spa-hotspot.timer \
+for u in spa-web.service spa-player.service spa-boot.service spa-update.service spa-hotspot.service spa-hotspot.timer \
          spa-remote.service spa-remote-quick.service; do
   render "$APP/system/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
-systemctl enable spa-web.service spa-player.service spa-hotspot.timer >/dev/null
+systemctl enable spa-web.service spa-player.service spa-boot.service spa-hotspot.timer >/dev/null
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 systemctl restart spa-web.service
 # Restarting the screen player blanks the TV for a few seconds: on updates, only when screen code changed.
