@@ -1,0 +1,22 @@
+# Runs the jukebox brain next to Jellyfin.   docker compose -f jukebox/docker-compose.yml up -d --build
+services:
+  jukebox:
+    build:
+      context: ..
+      dockerfile: jukebox/Dockerfile
+    container_name: jukebox-brain
+    restart: unless-stopped
+    ports:
+      - "8097:8097"
+    volumes:
+      - jukebox-data:/data
+    environment:
+      # Optional: you can also fill these in on the phone page (Owner → Music source).
+      JELLYFIN_URL: "http://host.docker.internal:8096"
+      # JELLYFIN_API_KEY: "paste-key-here"
+      # JELLYFIN_USER: "Chris"
+      TZ: "America/Chicago"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+volumes:
+  jukebox-data:

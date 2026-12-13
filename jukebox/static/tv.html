@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jukebox TV</title>
+<link rel="stylesheet" href="/static/tv.css">
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<audio id="audio" preload="auto"></audio>
+
+<header class="top">
+  <div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="15" r="4" fill="currentColor"/></svg><span id="name">JUKEBOX</span></div>
+  <div class="meta"><span id="count"></span><span id="session"></span><span id="clock"></span></div>
+</header>
+
+<main id="stage">
+  <div id="carousel" class="carousel" aria-label="Albums"></div>
+  <section class="now">
+    <div class="label"><span class="dot"></span><span id="why">NOW PLAYING</span></div>
+    <div id="title" class="title">Starting…</div>
+    <div id="sub" class="sub"></div>
+    <div class="bar"><span id="pos">0:00</span><div class="track"><div id="fill"></div></div><span id="dur">0:00</span></div>
+  </section>
+  <footer class="bottom">
+    <div class="next"><div class="label">UP NEXT</div><div id="upnext" class="cards"></div></div>
+    <div class="hint"><kbd>◀ ▶</kbd> browse <kbd>OK</kbd> open album</div>
+    <div class="join"><div><div class="join-big">Pick a song from your phone</div><div id="joinurl" class="join-small"></div></div><img id="qr" alt="QR code to open the jukebox on a phone"></div>
+  </footer>
+</main>
+
+<div id="album" class="album hidden" role="dialog" aria-label="Album">
+  <div class="album-head"><img id="album-art" alt=""><div><div id="album-code" class="code"></div><div id="album-title" class="title"></div><div id="album-sub" class="sub"></div></div></div>
+  <ol id="songs" class="songs"></ol>
+  <div class="hint"><kbd>▲ ▼</kbd> song <kbd>OK</kbd> play next <kbd>Back</kbd> close</div>
+</div>
+
+<div id="pair" class="overlay hidden"><div><div class="title">Pair this TV</div><p>On your phone, open the jukebox → Owner → TVs, and enter</p><div id="paircode" class="bigcode">····</div><p id="pairmsg"></p></div></div>
+<div id="closed" class="overlay hidden"><div><div class="title">Closed for now</div><p id="closedmsg"></p></div></div>
+<div id="tap" class="overlay hidden"><button id="tapbtn" class="tapbtn">Press OK to start the music</button></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/bg.js"></script>
+<script src="/static/tv.js"></script>
+</body>
+</html>

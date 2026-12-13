@@ -1,0 +1,182 @@
+// Jukebox phone page: jukebox buttons (letter + number codes), the line with upvotes,
+// albums, song votes and the owner's settings. Phones never play music.
+(function () {
+  const $ = (id) => document.getElementById(id);
+  let st = null, letters = '', digits = '', codeSong = null, lookupT = 0, settings = null;
+
+  async function api(path, opts = {}) {
+    const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.detail || r.statusText);
+    return body;
+  }
+  const post = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b || {}) });
+  const art = (id, s) => `/api/art/${encodeURIComponent(id)}?size=${s || 160}`;
+  function toast(m) { const t = $('toast'); t.textContent = m; t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 2600); }
+  const safe = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  // ---------- tabs ----------
+  document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + b.dataset.tab));
+    if (b.dataset.tab === 'albums') loadAlbums();
+    if (b.dataset.tab === 'owner') loadOwner();
+  });
+
+  // ---------- state ----------
+  async function refresh() {
+    try { st = await api('/api/state'); } catch (e) { return; }
+    const n = st.now;
+    $('np-title').textContent = n ? n.song.title : 'Nothing playing';
+    $('np-sub').textContent = n ? [n.song.artist, n.song.album].filter(Boolean).join(' · ') : (st.open ? '' : 'Closed for now');
+    $('np-why').textContent = n && n.by ? 'NOW PLAYING · ' + n.by.toUpperCase() : 'NOW PLAYING';
+    $('np-art').src = n ? art(n.song.album_id || n.song.id, 120) : '';
+    $('love').setAttribute('aria-pressed', String(!!(n && n.rating === 'favorite')));
+    $('less').setAttribute('aria-pressed', String(!!(n && n.rating === 'less')));
+    const need = st.guests.skip_votes;
+    $('skip').textContent = !need ? 'Skip off' : `Vote skip ${n ? n.skip_votes : 0}/${need}`;
+    $('skip').disabled = !need && !st.admin;
+    const left = st.me && st.me.picks_left;
+    $('picks').textContent = !st.guests.enabled && !st.admin ? 'Picks are off right now' : left == null ? '' : `${left} pick${left === 1 ? '' : 's'} left this hour`;
+    renderLine();
+    if (!st.me.name && !sessionStorage.getItem('jbSkipJoin')) showJoin();
+  }
+
+  function showJoin() {
+    $('join').classList.remove('hidden');
+    $('j-code-field').classList.toggle('hidden', !st.guests.join_code_needed);
+  }
+  $('j-go').onclick = safe(async () => {
+    const body = { name: $('j-name').value.trim() || 'Guest' };
+    if (st.guests.join_code_needed) body.join_code = $('j-code').value.trim();
+    await post('/api/me', body);
+    $('join').classList.add('hidden'); sessionStorage.setItem('jbSkipJoin', '1'); refresh();
+  });
+
+  // ---------- song votes ----------
+  async function rate(v) {
+    if (!st || !st.now) return;
+    const cur = st.now.rating;
+    await post('/api/vote', { id: st.now.song.id, rating: cur === v ? null : v });
+    toast(cur === v ? 'Vote cleared' : v === 'favorite' ? 'Added to favorites' : 'Plays less often now');
+    refresh();
+  }
+  $('love').onclick = safe(() => rate('favorite'));
+  $('less').onclick = safe(() => rate('less'));
+  $('skip').onclick = safe(async () => { const r = await post('/api/skipvote'); toast(r.skipping ? 'Skipping…' : `${r.votes} of ${r.needed} votes to skip`); refresh(); });
+
+  // ---------- keypad ----------
+  const L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  function keys() {
+    const lb = $('letters'); lb.innerHTML = '';
+    for (const ch of L) { const b = el('button', 'key', ch); b.onclick = () => { letters = (letters.length >= 2 ? '' : letters) + ch; if (letters.length === 1) digits = ''; showCode(); }; lb.appendChild(b); }
+    const nb = $('numbers'); nb.innerHTML = '';
+    for (const ch of '1234567890') { const b = el('button', 'key', ch); b.onclick = () => { digits = (digits.length >= 2 ? '' : digits) + ch; showCode(); }; nb.appendChild(b); }
+  }
+  function showCode() {
+    $('code').textContent = (letters || '–') + (digits || '–');
+    document.querySelectorAll('#letters .key').forEach((b) => b.classList.toggle('on', letters.includes(b.textContent)));
+    document.querySelectorAll('#numbers .key').forEach((b) => b.classList.toggle('on', digits.includes(b.textContent)));
+    codeSong = null; $('add').disabled = true;
+    $('code-song').textContent = letters && digits ? 'Looking…' : 'Pick a letter and a number';
+    clearTimeout(lookupT);
+    if (letters && digits) lookupT = setTimeout(async () => {
+      try { codeSong = await api('/api/code/' + letters + digits); $('code-song').textContent = codeSong.title + (codeSong.artist ? ' · ' + codeSong.artist : ''); $('add').disabled = false; }
+      catch (e) { $('code-song').textContent = e.message; }
+    }, 250);
+  }
+  $('clear').onclick = () => { letters = digits = ''; showCode(); };
+  $('add').onclick = safe(async () => { if (!codeSong) return; await post('/api/pick', { code: codeSong.code }); toast(codeSong.code + ' is in the line'); letters = digits = ''; showCode(); refresh(); });
+
+  // ---------- line + search ----------
+  function songRow(s, label, onClick, on) {
+    const d = el('div', 'item');
+    if (s.code) d.appendChild(el('span', 'code', s.code));
+    const img = el('img'); img.alt = ''; img.src = art(s.album_id || s.id, 100); d.appendChild(img);
+    const t = el('div', 'txt'); t.appendChild(el('div', 't', s.title)); t.appendChild(el('div', 'small dim', s.artist || s.album || '')); d.appendChild(t);
+    if (label) { const b = el('button', on ? 'on' : '', label); b.onclick = safe(onClick); d.appendChild(b); }
+    return d;
+  }
+  function renderLine() {
+    const box = $('line'); box.innerHTML = '';
+    if (!st.line.length) { box.appendChild(el('p', 'dim', 'Nothing picked yet: shuffle is on. Pick something!')); return; }
+    st.line.forEach((r) => {
+      const row = songRow({ ...r.song, artist: (r.name ? 'Picked by ' + r.name : 'Picked') }, '▲ ' + r.votes, async () => { await post(`/api/line/${r.rid}/vote`); refresh(); }, r.voted);
+      if (r.mine || st.admin) { const x = el('button', '', '✕'); x.setAttribute('aria-label', 'Remove'); x.onclick = safe(async () => { await api('/api/line/' + r.rid, { method: 'DELETE' }); refresh(); }); row.appendChild(x); }
+      box.appendChild(row);
+    });
+  }
+  let searchT = 0;
+  $('search').oninput = () => {
+    clearTimeout(searchT);
+    searchT = setTimeout(safe(async () => {
+      const q = $('search').value.trim(), box = $('results'); box.innerHTML = '';
+      if (q.length < 2) return;
+      const r = await api('/api/search?q=' + encodeURIComponent(q));
+      r.albums.slice(0, 4).forEach((a) => box.appendChild(songRow({ id: a.id, album_id: a.id, title: a.title, artist: a.artist, code: a.code }, 'Open', () => openAlbum(a.id))));
+      r.songs.forEach((s) => box.appendChild(songRow(s, 'Add', async () => { await post('/api/pick', { id: s.id }); toast('Added to the line'); refresh(); })));
+      if (!box.children.length) box.appendChild(el('p', 'dim', 'Nothing found'));
+    }), 300);
+  };
+
+  // ---------- albums ----------
+  let albumsLoaded = false;
+  async function loadAlbums() {
+    $('album-detail').classList.add('hidden'); $('albums').classList.remove('hidden');
+    if (albumsLoaded) return;
+    try {
+      const list = await api('/api/albums'), g = $('albums');
+      list.forEach((a) => { const b = el('button', 'alb'); const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.src = art(a.id, 200); b.append(img, el('b', '', a.code), el('span', '', a.title)); b.onclick = () => openAlbum(a.id); g.appendChild(b); });
+      albumsLoaded = true;
+    } catch (e) { $('albums').textContent = e.message; }
+  }
+  const openAlbum = safe(async (id) => {
+    document.querySelector('.tabs [data-tab=albums]').click();
+    const a = await api('/api/albums/' + encodeURIComponent(id)), box = $('album-detail');
+    box.innerHTML = '';
+    const back = el('button', 'linkish', '‹ All albums'); back.onclick = () => { box.classList.add('hidden'); $('albums').classList.remove('hidden'); };
+    box.append(back, el('h2', '', `${a.code} · ${a.title}`), el('p', 'small dim', a.artist || ''));
+    a.songs.forEach((s) => box.appendChild(songRow(s, 'Add', async () => { await post('/api/pick', { id: s.id }); toast(s.code + ' is in the line'); refresh(); })));
+    $('albums').classList.add('hidden'); box.classList.remove('hidden'); scrollTo(0, 0);
+  });
+
+  // ---------- owner ----------
+  async function loadOwner() {
+    await refresh();
+    $('owner-login').classList.toggle('hidden', !!(st && st.admin));
+    $('owner').classList.toggle('hidden', !(st && st.admin));
+    $('pin-title').textContent = st.admin_pin_set ? 'Owner' : 'Choose an owner PIN';
+    $('pin-label').textContent = st.admin_pin_set ? 'PIN' : 'New PIN (4 or more numbers)';
+    $('pin-go').textContent = st.admin_pin_set ? 'Unlock' : 'Save PIN';
+    if (!st.admin) return;
+    settings = await api('/api/admin/settings');
+    const s = settings;
+    $('s-kind').value = s.source.kind; $('s-url').value = s.source.jellyfin_url; $('s-key').value = s.source.jellyfin_api_key;
+    $('s-user').value = s.source.jellyfin_user; $('s-folder').value = s.source.folder; kindFields();
+    $('g-on').checked = s.guests.enabled; $('g-picks').value = s.guests.picks_per_hour; $('g-skip').value = s.guests.skip_votes;
+    $('g-code').value = s.guests.join_code; $('g-order').value = s.guests.order; $('filler').value = s.filler;
+    $('screens').textContent = s.screens.length ? 'Paired: ' + s.screens.map((x) => x.name).join(', ') : 'No TVs yet. The first TV pairs by itself.';
+    const se = st.session; $('sess-state').textContent = se.active ? `Running: ${Math.ceil(se.left / 60)} min left (${se.phase})` : 'No session running';
+  }
+  function kindFields() { const f = $('s-kind').value === 'folder'; $('jf-fields').classList.toggle('hidden', f); $('folder-field').classList.toggle('hidden', !f); }
+  $('s-kind').onchange = kindFields;
+  $('pin-go').onclick = safe(async () => { await post('/api/admin/login', { pin: $('pin').value }); $('pin').value = ''; loadOwner(); });
+  $('logout').onclick = safe(async () => { await post('/api/admin/logout'); loadOwner(); });
+  const cmd = (c) => safe(async () => { await post('/api/admin/command', { cmd: c }); toast('Sent to the TV'); });
+  $('c-pause').onclick = cmd('pause'); $('c-play').onclick = cmd('play'); $('c-skip').onclick = cmd('skip');
+  document.querySelectorAll('.sess').forEach((b) => b.onclick = safe(async () => { await post('/api/admin/session', { minutes: +b.dataset.m }); toast('Session started'); loadOwner(); }));
+  $('sess-stop').onclick = safe(async () => { await api('/api/admin/session', { method: 'DELETE' }); loadOwner(); });
+  $('pair-go').onclick = safe(async () => { const r = await post('/api/admin/pair', { code: $('pair-code').value.trim() }); toast(r.name + ' is paired'); $('pair-code').value = ''; loadOwner(); });
+  $('s-save').onclick = safe(async () => {
+    await post('/api/admin/settings', { source: { kind: $('s-kind').value, jellyfin_url: $('s-url').value, jellyfin_api_key: $('s-key').value, jellyfin_user: $('s-user').value, folder: $('s-folder').value } });
+    albumsLoaded = false; $('albums').innerHTML = ''; toast('Saved'); $('s-test').click();
+  });
+  $('s-test').onclick = async () => { $('s-msg').textContent = 'Checking…'; try { const r = await api('/api/admin/source/test'); $('s-msg').textContent = `Connected${r.server ? ' to ' + r.server : ''}: ${r.albums} albums`; } catch (e) { $('s-msg').textContent = e.message; } };
+  $('g-save').onclick = safe(async () => {
+    await post('/api/admin/settings', { guests: { enabled: $('g-on').checked, picks_per_hour: +$('g-picks').value, skip_votes: +$('g-skip').value, join_code: $('g-code').value, order: $('g-order').value }, filler: $('filler').value });
+    toast('Saved'); refresh();
+  });
+
+  keys(); showCode(); refresh(); setInterval(refresh, 4000);
+})();

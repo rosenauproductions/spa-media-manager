@@ -2,3 +2,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# jukebox
+jukebox/android/.gradle/
+jukebox/android/build/
+jukebox/android/app/build/
+jukebox/android/local.properties
+jukebox/dist/

@@ -1,0 +1,391 @@
+"""The brain's web server: the phone page (/), the TV page (/tv) and the JSON API.
+
+Run:  python -m jukebox            (or the Docker image; see jukebox/README.md)
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+from pathlib import Path
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import brain as brain_mod, config, sources
+from .brain import BrainError
+
+STATIC = Path(__file__).resolve().parent / "static"
+app = FastAPI(title="Jukebox brain")
+
+
+@app.exception_handler(BrainError)
+def _brain_error(_req, e: BrainError):
+    return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+@app.exception_handler(sources.SourceError)
+def _source_error(_req, e: sources.SourceError):
+    return JSONResponse({"detail": str(e)}, status_code=502)
+
+
+def B():
+    return brain_mod.get()
+
+
+# --- who is asking ---
+def _sign(value: str) -> str:
+    return hmac.new(config.secret("cookie").encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def guest_id(request: Request, response: Response) -> str:
+    gid = request.cookies.get("jbguest", "")
+    if not (len(gid) == 16 and gid.isalnum()):
+        gid = secrets.token_hex(8)
+        response.set_cookie("jbguest", gid, max_age=10 * 365 * 86400, samesite="lax", httponly=True)
+    return gid
+
+
+def is_admin(request: Request) -> bool:
+    return hmac.compare_digest(request.cookies.get("jbadmin", ""), _sign("admin:" + config.load()["admin_pin"]))
+
+
+def admin(request: Request) -> None:
+    if not is_admin(request):
+        raise HTTPException(401, "Owner PIN needed")
+
+
+def joined_guest(request: Request, response: Response) -> str:
+    gid = guest_id(request, response)
+    code = config.load()["guests"]["join_code"]
+    if code and not is_admin(request) and not B().guest(gid).get("joined") == code:
+        raise HTTPException(403, "Enter the join code shown on the TV")
+    return gid
+
+
+def screen(request: Request) -> str:
+    token = request.headers.get("X-Screen-Token") or request.query_params.get("t")
+    if not B().screen_ok(token):
+        raise HTTPException(401, "This TV isn't paired yet")
+    return token
+
+
+# --- pages ---
+@app.get("/")
+def phone_page():
+    return FileResponse(STATIC / "remote.html")
+
+
+@app.get("/tv")
+def tv_page():
+    return FileResponse(STATIC / "tv.html")
+
+
+@app.get("/apk")
+def apk():
+    """The TV app, for Downloader on a Fire TV: put jukebox-tv.apk in the brain's data folder."""
+    for p in (config.DATA_DIR / "jukebox-tv.apk", STATIC.parent / "dist" / "jukebox-tv.apk"):
+        if p.exists():
+            return FileResponse(p, media_type="application/vnd.android.package-archive", filename="jukebox-tv.apk")
+    raise HTTPException(404, "Put jukebox-tv.apk in the jukebox data folder first")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# --- everyone ---
+@app.get("/api/state")
+def state(request: Request, response: Response):
+    gid = guest_id(request, response)
+    return {**B().public(gid), "admin": is_admin(request), "admin_pin_set": bool(config.load()["admin_pin"])}
+
+
+@app.post("/api/me")
+def me(request: Request, response: Response, body: dict = Body(...)):
+    gid = guest_id(request, response)
+    b = B()
+    g = b.guest(gid, body.get("name")) if "name" in body else b.guest(gid)
+    code = config.load()["guests"]["join_code"]
+    if "join_code" in body:
+        if code and str(body["join_code"]).strip() != code:
+            raise HTTPException(403, "That code doesn't match the TV")
+        g["joined"] = code
+        b.save()
+    return {"name": g.get("name", ""), "joined": not code or g.get("joined") == code}
+
+
+@app.get("/api/albums")
+def albums():
+    return B().albums()
+
+
+@app.get("/api/albums/{album_id}")
+def album(album_id: str):
+    return B().album(album_id)
+
+
+@app.get("/api/code/{code}")
+def by_code(code: str):
+    return B().by_code(code)
+
+
+@app.get("/api/search")
+def search(q: str):
+    if len(q.strip()) < 2:
+        return {"songs": [], "albums": []}
+    b = B()
+    res = b.source().search(q.strip())
+    codes = {a["id"]: a["code"] for a in b.albums()}
+    res["albums"] = [{**a, "code": codes.get(a["id"])} for a in res["albums"]]
+    return res
+
+
+@app.get("/api/art/{item_id}")
+def art(item_id: str, size: int = 500):
+    size = max(64, min(1000, size))
+    safe = "".join(c for c in item_id if c.isalnum() or c in "-_")[:64]
+    f = config.ART_CACHE / f"{safe}_{size}"
+    if not f.exists():
+        got = B().source().art(item_id, size)
+        if not got:
+            raise HTTPException(404, "No picture")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(got[0])
+        f.with_suffix(".type").write_text(got[1])
+    t = f.with_suffix(".type")
+    return FileResponse(f, media_type=t.read_text() if t.exists() else "image/jpeg",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
+@app.get("/api/qr")
+def qr(text: str):
+    import io
+
+    import qrcode
+
+    buf = io.BytesIO()
+    qrcode.make(text[:300], border=1, box_size=8).save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _song(b, body: dict) -> dict:
+    if body.get("code"):
+        return b.by_code(body["code"])
+    s = b.source().song(str(body.get("id", "")))
+    if not s:
+        raise BrainError("Song not found")
+    return s
+
+
+@app.post("/api/pick")
+def pick(request: Request, response: Response, body: dict = Body(...)):
+    gid = joined_guest(request, response)
+    b = B()
+    return b.request(_song(b, body), gid, admin=is_admin(request))
+
+
+@app.post("/api/line/{rid}/vote")
+def line_vote(rid: str, request: Request, response: Response):
+    return B().upvote(rid, joined_guest(request, response))
+
+
+@app.delete("/api/line/{rid}")
+def line_remove(rid: str, request: Request, response: Response):
+    gid = guest_id(request, response)
+    B().remove_request(rid, None if is_admin(request) else gid)
+    return {"ok": True}
+
+
+@app.post("/api/vote")
+def vote(request: Request, response: Response, body: dict = Body(...)):
+    gid = joined_guest(request, response)
+    b = B()
+    return b.vote(_song(b, body), body.get("rating"), gid)
+
+
+@app.post("/api/skipvote")
+def skipvote(request: Request, response: Response):
+    gid = joined_guest(request, response)
+    if is_admin(request):
+        B().command("skip")
+        return {"skipping": True}
+    return B().vote_skip(gid)
+
+
+# --- the owner ---
+@app.post("/api/admin/login")
+def login(response: Response, body: dict = Body(...)):
+    pin = str(body.get("pin", "")).strip()
+    s = config.load()
+    if not s["admin_pin"]:
+        if len(pin) < 4 or not pin.isdigit():
+            raise HTTPException(400, "Choose a PIN of at least 4 numbers")
+        config.save({"admin_pin": pin})
+    elif not hmac.compare_digest(pin, s["admin_pin"]):
+        raise HTTPException(403, "Wrong PIN")
+    response.set_cookie("jbadmin", _sign("admin:" + pin), max_age=365 * 86400, samesite="lax", httponly=True)
+    return {"ok": True}
+
+
+@app.post("/api/admin/logout")
+def logout(response: Response):
+    response.delete_cookie("jbadmin")
+    return {"ok": True}
+
+
+def _public_settings() -> dict:
+    s = config.load()
+    src = dict(s["source"])
+    src["jellyfin_api_key"] = "••••" + src["jellyfin_api_key"][-4:] if src["jellyfin_api_key"] else ""
+    b = B()
+    return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"],
+            "no_repeat_minutes": s["no_repeat_minutes"], "session": b.session_settings(), "hours": b.hours_public(),
+            "screens": [{"id": t[:8], **v} for t, v in b.st["screens"].items()]}
+
+
+@app.get("/api/admin/settings", dependencies=[Depends(admin)])
+def get_settings():
+    return _public_settings()
+
+
+@app.post("/api/admin/settings", dependencies=[Depends(admin)])
+def set_settings(body: dict = Body(...)):
+    changes: dict = {}
+    if "name" in body:
+        changes["name"] = str(body["name"])[:40] or "Jukebox"
+    if "source" in body:
+        src = {k: str(v).strip() for k, v in body["source"].items()
+               if k in ("kind", "jellyfin_url", "jellyfin_api_key", "jellyfin_user", "folder")}
+        if src.get("jellyfin_api_key", "").startswith("••••"):
+            src.pop("jellyfin_api_key")
+        changes["source"] = src
+    if "guests" in body:
+        g = body["guests"]
+        out = {}
+        for k in ("enabled",):
+            if k in g:
+                out[k] = bool(g[k])
+        for k, hi in (("picks_per_hour", 50), ("skip_votes", 50)):
+            if k in g:
+                out[k] = max(0, min(hi, int(g[k])))
+        if "join_code" in g:
+            out["join_code"] = str(g["join_code"]).strip()[:12]
+        if g.get("order") in ("votes", "fifo"):
+            out["order"] = g["order"]
+        changes["guests"] = out
+    if body.get("filler") in ("shuffle", "favorites"):
+        changes["filler"] = body["filler"]
+    if "no_repeat_minutes" in body:
+        changes["no_repeat_minutes"] = max(0, min(1440, int(body["no_repeat_minutes"])))
+    if "session" in body:
+        changes["session"] = {k: body["session"][k] for k in ("fade_in", "wind_down", "wind_to", "fade_out", "show_on_tv")
+                              if k in body["session"]}
+    if "hours" in body:
+        h = body["hours"]
+        changes["hours"] = {k: h[k] for k in ("enabled", "days", "wake", "sleep") if k in h}
+    config.save(changes)
+    return _public_settings()
+
+
+@app.get("/api/admin/source/test", dependencies=[Depends(admin)])
+def test_source():
+    return B().source().status()
+
+
+@app.post("/api/admin/command", dependencies=[Depends(admin)])
+def command(body: dict = Body(...)):
+    B().command(body.get("cmd", ""))
+    return {"ok": True}
+
+
+@app.post("/api/admin/session", dependencies=[Depends(admin)])
+def session_start(body: dict = Body(...)):
+    return B().start_session(int(body.get("minutes", 60)))
+
+
+@app.delete("/api/admin/session", dependencies=[Depends(admin)])
+def session_stop():
+    return B().stop_session()
+
+
+@app.post("/api/admin/pair", dependencies=[Depends(admin)])
+def pair_approve(body: dict = Body(...)):
+    return B().pair_approve(str(body.get("code", "")).strip())
+
+
+@app.delete("/api/admin/screens/{sid}", dependencies=[Depends(admin)])
+def forget_screen(sid: str):
+    if len(sid) < 8:
+        raise HTTPException(400, "Bad id")
+    B().forget_screen(sid)
+    return {"ok": True}
+
+
+# --- the TV ---
+@app.post("/api/screen/pair")
+def pair_start(body: dict = Body(default={})):
+    return B().pair_start(str(body.get("name", "TV")))
+
+
+@app.get("/api/screen/pair/{pid}")
+def pair_check(pid: str):
+    return B().pair_check(pid)
+
+
+def _with_url(b, cur: dict | None, token: str) -> dict | None:
+    if not cur:
+        return None
+    url = b.source().stream_url(cur["song"]["id"])
+    if url.startswith("/"):
+        url += f"?t={token}"
+    return {**cur, "url": url, "art": f"/api/art/{cur['song'].get('album_id') or cur['song']['id']}"}
+
+
+@app.post("/api/screen/next")
+def screen_next(token: str = Depends(screen)):
+    b = B()
+    return {"now": _with_url(b, b.next_song(screen=token[:8]), token), **b.volume_and_hours()}
+
+
+@app.post("/api/screen/progress")
+def screen_progress(body: dict = Body(...), token: str = Depends(screen)):
+    return B().progress(str(body.get("id", "")), float(body.get("position", 0)), str(body.get("state", "play")))
+
+
+@app.get("/api/screen/albums")
+def screen_albums(token: str = Depends(screen)):
+    return B().albums()
+
+
+@app.post("/api/screen/pick")
+def screen_pick(body: dict = Body(...), token: str = Depends(screen)):
+    """Someone picked a song with the TV remote: it goes to the front of the line."""
+    b = B()
+    r = b.request(_song(b, body), "tv-" + token[:8], admin=True)
+    with b.lock:
+        b.st["requests"].remove(r)
+        b.st["requests"].insert(0, r)
+        r["first"] = True  # stays first when the line is sorted by votes
+        r["name"] = "the TV"
+        b.save()
+    if body.get("now"):
+        b.command("skip")
+    return r
+
+
+@app.get("/media/{song_id}")
+def media(song_id: str, token: str = Depends(screen)):
+    src = B().source()
+    p = src.file(song_id) if hasattr(src, "file") else None
+    if not p or not p.exists():
+        raise HTTPException(404, "Not found")
+    return FileResponse(p)
+
+
+def main() -> None:
+    import uvicorn
+
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    uvicorn.run(app, host=os.environ.get("JUKEBOX_HOST", "0.0.0.0"), port=int(os.environ.get("JUKEBOX_PORT", "8097")))

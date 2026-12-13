@@ -1,0 +1,162 @@
+import os
+import tempfile
+
+os.environ.setdefault("JUKEBOX_DATA", tempfile.mkdtemp(prefix="jukebox-test-"))
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from jukebox import brain as brain_mod, config, sources  # noqa: E402
+from jukebox.sources.base import Source  # noqa: E402
+from jukebox.sources.jellyfin import Jellyfin, album_from, song_from  # noqa: E402
+
+
+class Fake(Source):
+    kind = "fake"
+
+    def __init__(self):
+        super().__init__()
+        self.data = {f"al{a}": [{"id": f"s{a}{n}", "title": f"Song {a}{n}", "artist": "X", "album": f"Album {a}",
+                                 "album_id": f"al{a}", "duration": 200, "track": n + 1} for n in range(5)]
+                     for a in range(3)}
+
+    def _load_albums(self):
+        return [{"id": k, "title": k, "artist": "X", "year": None, "songs": 5} for k in self.data]
+
+    def album_songs(self, album_id):
+        return self.data.get(album_id, [])
+
+    def song(self, song_id):
+        return next((s for v in self.data.values() for s in v if s["id"] == song_id), None)
+
+    def search(self, q, limit=30):
+        return {"songs": [s for v in self.data.values() for s in v if q in s["title"]], "albums": []}
+
+    def stream_url(self, song_id):
+        return f"http://jf/Audio/{song_id}"
+
+
+@pytest.fixture
+def b(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(config, "ART_CACHE", tmp_path / "art")
+    monkeypatch.setattr(brain_mod, "STATE", tmp_path / "state" / "brain.json")
+    sources.set_for_tests(Fake())
+    yield brain_mod.reset_for_tests()
+    sources.set_for_tests(None)
+
+
+def test_codes():
+    assert [brain_mod.album_code(i) for i in (0, 1, 25, 26, 27)] == ["A", "B", "Z", "AA", "AB"]
+    assert brain_mod.album_index("AB") == 27
+    assert brain_mod.parse_code("b7") == (1, 6)
+    with pytest.raises(brain_mod.BrainError):
+        brain_mod.parse_code("7B")
+
+
+def test_by_code_and_album(b):
+    assert b.by_code("B3")["id"] == "s12"
+    assert b.album("C")["songs"][0]["code"] == "C1"
+    with pytest.raises(brain_mod.BrainError):
+        b.by_code("B9")
+
+
+def test_line_order_votes_and_limits(b):
+    config.save({"guests": {"picks_per_hour": 2}})
+    r1 = b.request(b.by_code("A1"), "g1", now=1000)
+    r2 = b.request(b.by_code("A2"), "g2", now=1001)
+    b.upvote(r2["rid"], "g3")
+    assert [r["rid"] for r in b.line()] == [r2["rid"], r1["rid"]]
+    b.request(b.by_code("A3"), "g1", now=1002)
+    with pytest.raises(brain_mod.BrainError, match="picks"):
+        b.request(b.by_code("A4"), "g1", now=1003)
+    assert b.picks_left("g1", now=1003 + 3600) == 2
+    with pytest.raises(brain_mod.BrainError, match="already"):
+        b.request(b.by_code("A1"), "g9")
+    n = b.next_song()
+    assert n["song"]["id"] == "s01" and n["why"] == "picked"
+
+
+def test_filler_skips_never_and_recent(b):
+    for a in b.source().data.values():
+        for s in a:
+            if s["id"] != "s24":
+                b.vote(s, "never")
+    assert b.next_song()["song"]["id"] == "s24"
+
+
+def test_progress_commands_and_skip_votes(b):
+    config.save({"guests": {"skip_votes": 2}})
+    cur = b.next_song()
+    assert b.vote_skip("g1")["skipping"] is False
+    assert b.vote_skip("g2")["skipping"] is True
+    out = b.progress(cur["song"]["id"], 30, "play")
+    assert out["commands"] == ["skip"] and out["volume"] == 100
+    assert b.progress(cur["song"]["id"], 31, "play")["commands"] == []
+
+
+def test_history_records_played_songs(b):
+    cur = b.next_song(now=100)
+    b.progress(cur["song"]["id"], 50, "play", now=150)
+    b.next_song(now=151)
+    assert b.st["history"][0]["id"] == cur["song"]["id"]
+
+
+def test_session_uses_spacast_fade(b):
+    b.start_session(30, now=1000)
+    assert b.volume_and_hours(now=1000)["volume"] == 0          # eases in from silence
+    assert b.volume_and_hours(now=1000 + 600)["volume"] == 100
+    late = b.volume_and_hours(now=1000 + 30 * 60 - 10)
+    assert late["volume"] < 60 and late["session_phase"] == "fade_out"
+    b.volume_and_hours(now=1000 + 30 * 60 + 1)
+    assert not b.session_public()["active"]
+    assert any(c["cmd"] == "pause" for c in b.st["commands"])
+
+
+def test_pairing(b):
+    first = b.pair_start("Living room")
+    assert first["approved"]
+    second = b.pair_start("Bedroom")
+    assert not second["approved"]
+    b.pair_approve(second["code"])
+    tok = b.pair_check(second["pair_id"])["token"]
+    assert b.screen_ok(tok) and not b.screen_ok("nope")
+
+
+def test_api_flow(b):
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    assert c.get("/api/state").json()["now"] is None
+    pid = c.post("/api/screen/pair", json={"name": "Fire TV"}).json()["pair_id"]
+    tok = c.get(f"/api/screen/pair/{pid}").json()["token"]
+    h = {"X-Screen-Token": tok}
+    assert c.post("/api/screen/next").status_code == 401
+    assert c.post("/api/pick", json={"code": "B2"}).status_code == 200
+    nxt = c.post("/api/screen/next", headers=h).json()
+    assert nxt["now"]["song"]["id"] == "s11" and nxt["now"]["url"] == "http://jf/Audio/s11"
+    assert c.post("/api/screen/progress", headers=h, json={"id": "s11", "position": 3}).json()["open"] is True
+    # owner PIN: first login sets it, settings need it
+    assert c.get("/api/admin/settings").status_code == 401
+    assert c.post("/api/admin/login", json={"pin": "12"}).status_code == 400
+    assert c.post("/api/admin/login", json={"pin": "4321"}).status_code == 200
+    s = c.post("/api/admin/settings", json={"guests": {"join_code": "77"}, "source": {"jellyfin_api_key": "abcdef123"}})
+    assert s.json()["source"]["jellyfin_api_key"] == "••••f123"
+    other = TestClient(c.app)
+    assert other.post("/api/pick", json={"code": "A1"}).status_code == 403
+    assert other.post("/api/me", json={"join_code": "77", "name": "Sam"}).json()["joined"]
+    assert other.post("/api/pick", json={"code": "A1"}).json()["name"] == "Sam"
+
+
+def test_jellyfin_mapping_and_url():
+    s = song_from({"Id": "1", "Name": "T", "Artists": ["A", "B"], "Album": "Al", "AlbumId": "9",
+                   "RunTimeTicks": 2_000_000_000, "IndexNumber": 3})
+    assert s["artist"] == "A, B" and s["duration"] == 200 and s["track"] == 3
+    a = album_from({"Id": "9", "Name": "Al", "AlbumArtist": "A", "ImageTags": {"Primary": "x"}})
+    assert a["has_art"]
+    j = Jellyfin("http://jf:8096/", "KEY")
+    j._uid = "U"
+    url = j.stream_url("abc")
+    assert url.startswith("http://jf:8096/Audio/abc/universal?") and "api_key=KEY" in url and "UserId=U" in url
+    with pytest.raises(sources.SourceError):
+        Jellyfin("", "")._get("/Users")

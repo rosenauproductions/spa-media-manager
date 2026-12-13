@@ -1,0 +1,129 @@
+"""Jellyfin as the music source. Needs the server address and an API key
+(Jellyfin Dashboard → API Keys → +). The TV streams songs straight from Jellyfin."""
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .base import Source, SourceError
+
+TICKS = 10_000_000  # Jellyfin counts time in 100 ns ticks
+CONTAINERS = "mp3,aac,m4a|aac,m4b|aac,flac,webma,webm|webma,wav,ogg"
+
+
+def song_from(item: dict) -> dict:
+    return {
+        "id": item["Id"],
+        "title": item.get("Name") or "",
+        "artist": ", ".join(item.get("Artists") or []) or item.get("AlbumArtist") or "",
+        "album": item.get("Album") or "",
+        "album_id": item.get("AlbumId") or "",
+        "duration": round((item.get("RunTimeTicks") or 0) / TICKS),
+        "track": item.get("IndexNumber") or 0,
+        "disc": item.get("ParentIndexNumber") or 1,
+    }
+
+
+def album_from(item: dict) -> dict:
+    return {
+        "id": item["Id"],
+        "title": item.get("Name") or "",
+        "artist": item.get("AlbumArtist") or ", ".join(item.get("Artists") or []),
+        "year": item.get("ProductionYear") or None,
+        "songs": item.get("ChildCount") or None,
+        "has_art": bool((item.get("ImageTags") or {}).get("Primary")),
+    }
+
+
+class Jellyfin(Source):
+    kind = "jellyfin"
+
+    def __init__(self, url: str, api_key: str, user: str = "", device_id: str = "jukebox-brain"):
+        super().__init__()
+        self.url = (url or "").rstrip("/")
+        self.key = api_key or ""
+        self.user_name = user or ""
+        self.device_id = device_id
+        self._uid: str | None = None
+
+    # --- HTTP ---
+    def _get(self, path: str, params: dict | None = None, raw: bool = False, timeout: float = 15):
+        if not self.url or not self.key:
+            raise SourceError("Jellyfin isn't set up yet: add its address and an API key in Admin")
+        q = ("?" + urllib.parse.urlencode(params)) if params else ""
+        req = urllib.request.Request(self.url + path + q, headers={
+            "X-Emby-Token": self.key, "Accept": "application/json" if not raw else "*/*",
+            "X-Emby-Authorization": f'MediaBrowser Client="Jukebox", Device="Brain", DeviceId="{self.device_id}", Version="1.0"',
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read()
+                return (body, r.headers.get("Content-Type", "image/jpeg")) if raw else json.loads(body or b"null")
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise SourceError("Jellyfin refused the API key") from e
+            if raw and e.code == 404:
+                return None
+            raise SourceError(f"Jellyfin answered {e.code} for {path}") from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise SourceError(f"Can't reach Jellyfin at {self.url}: {getattr(e, 'reason', e)}") from e
+
+    def user_id(self) -> str:
+        if self._uid:
+            return self._uid
+        users = self._get("/Users") or []
+        if not users:
+            raise SourceError("Jellyfin has no users")
+        pick = next((u for u in users if self.user_name and u.get("Name", "").lower() == self.user_name.lower()), None)
+        if self.user_name and not pick:
+            raise SourceError(f"No Jellyfin user called {self.user_name}")
+        pick = pick or next((u for u in users if (u.get("Policy") or {}).get("IsAdministrator")), users[0])
+        self._uid = pick["Id"]
+        return self._uid
+
+    def _items(self, **params) -> list[dict]:
+        params.setdefault("Recursive", "true")
+        return (self._get(f"/Users/{self.user_id()}/Items", params) or {}).get("Items") or []
+
+    # --- Source ---
+    def _load_albums(self) -> list[dict]:
+        items = self._items(IncludeItemTypes="MusicAlbum", SortBy="AlbumArtist,SortName",
+                            Fields="ChildCount,ProductionYear")
+        return [album_from(i) for i in items]
+
+    def album_songs(self, album_id: str) -> list[dict]:
+        items = self._items(ParentId=album_id, IncludeItemTypes="Audio", SortBy="ParentIndexNumber,IndexNumber,SortName")
+        return [song_from(i) for i in items]
+
+    def song(self, song_id: str) -> dict | None:
+        try:
+            return song_from(self._get(f"/Users/{self.user_id()}/Items/{song_id}"))
+        except SourceError:
+            return None
+
+    def search(self, q: str, limit: int = 30) -> dict:
+        songs = self._items(searchTerm=q, IncludeItemTypes="Audio", Limit=limit)
+        albums = self._items(searchTerm=q, IncludeItemTypes="MusicAlbum", Limit=12, Fields="ChildCount,ProductionYear")
+        return {"songs": [song_from(i) for i in songs], "albums": [album_from(i) for i in albums]}
+
+    def random_songs(self, n: int = 20) -> list[dict]:
+        return [song_from(i) for i in self._items(IncludeItemTypes="Audio", SortBy="Random", Limit=n)]
+
+    def stream_url(self, song_id: str) -> str:
+        """Jellyfin sends the file as it is when the TV can play it, else turns it into MP3."""
+        q = urllib.parse.urlencode({
+            "UserId": self.user_id(), "DeviceId": self.device_id, "api_key": self.key,
+            "Container": CONTAINERS, "TranscodingContainer": "mp3", "TranscodingProtocol": "http",
+            "AudioCodec": "mp3", "MaxStreamingBitrate": 320000,
+        })
+        return f"{self.url}/Audio/{song_id}/universal?{q}"
+
+    def art(self, item_id: str, size: int = 500):
+        return self._get(f"/Items/{item_id}/Images/Primary", {"maxHeight": size, "quality": 85}, raw=True)
+
+    def status(self) -> dict:
+        info = self._get("/System/Info/Public")
+        return {"ok": True, "kind": self.kind, "server": info.get("ServerName"), "version": info.get("Version"),
+                "albums": len(self.albums(refresh=True))}

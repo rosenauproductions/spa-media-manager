@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Waiting for the jukebox</title>
+<style>body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vh;background:#0B0C10;color:#ECEAE4;font-family:Roboto,system-ui,sans-serif}
+p{color:#A9A69E;font-size:2.4vh;margin:0}h1{font-size:4.5vh;margin:0}
+.ring{width:8vh;height:8vh;border-radius:50%;border:.6vh solid #2A2D38;border-top-color:#F2A541;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}</style></head>
+<body><div class="ring"></div><h1>Looking for the jukebox…</h1><p id="m"></p><p>Press Menu (☰) to change the address.</p>
+<script>const q=new URLSearchParams(location.search);document.getElementById('m').textContent=(q.get('brain')||'')+' · try '+(q.get('try')||1)+' of 6';</script>
+</body></html>

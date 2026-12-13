@@ -1,0 +1,40 @@
+name: Jukebox TV app (APK)
+
+on:
+  push:
+    branches: [jukebox]
+    paths: ["jukebox/android/**", ".github/workflows/jukebox-apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Build
+        run: gradle -p jukebox/android assembleRelease --no-daemon
+      - name: Name the APK
+        run: cp jukebox/android/app/build/outputs/apk/release/app-release.apk jukebox-tv.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jukebox-tv-apk
+          path: jukebox-tv.apk
+      - name: Publish as the "jukebox-latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view jukebox-latest >/dev/null 2>&1 || \
+            gh release create jukebox-latest --prerelease --target "$GITHUB_SHA" \
+              --title "Jukebox TV app (latest)" --notes "Sideload on Fire TV / Android TV. Built from the jukebox branch."
+          gh release upload jukebox-latest jukebox-tv.apk --clobber

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jukebox setup</title>
+<style>
+body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0B0C10;color:#ECEAE4;font-family:Roboto,system-ui,sans-serif}
+.box{width:60vw;display:flex;flex-direction:column;gap:2.4vh}
+h1{margin:0;font-size:5vh}p{margin:0;color:#A9A69E;font-size:2.4vh}
+input{height:8vh;font-size:3.2vh;border-radius:1.4vh;border:2px solid #3A3E4C;background:#161821;color:#ECEAE4;padding:0 2vw}
+input:focus,button:focus{outline:none;border-color:#F2A541;box-shadow:0 0 0 .5vh #F2A541}
+.row{display:flex;gap:1.5vw}
+button{flex:1;height:8vh;font-size:2.8vh;border-radius:4vh;border:2px solid #3A3E4C;background:transparent;color:#ECEAE4}
+button.go{background:#F2A541;color:#111;border-color:#F2A541;font-weight:700}
+#msg{color:#F2A541;min-height:3vh}
+</style></head>
+<body><div class="box">
+<h1>Jukebox</h1>
+<p>Type the address of the computer running the jukebox brain (the one next to Jellyfin).</p>
+<input id="addr" placeholder="192.168.68.127:8097" autocomplete="off" autocapitalize="off" spellcheck="false">
+<div class="row"><button class="go" id="go">Connect</button><button id="plexhp">Use 192.168.68.127</button></div>
+<p id="msg"></p>
+<p>Later: press the Menu button (☰) or hold OK to come back here.</p>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const a = document.getElementById('addr');
+a.value = q.get('brain') || (window.JukeboxApp && JukeboxApp.brain()) || '';
+document.getElementById('msg').textContent = q.get('msg') || '';
+function go(v) { if (!v.trim()) { a.focus(); return; } JukeboxApp.save(v); }
+document.getElementById('go').onclick = () => go(a.value);
+document.getElementById('plexhp').onclick = () => go('192.168.68.127:8097');
+a.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(a.value); if (e.key === 'ArrowDown') { document.getElementById('go').focus(); e.preventDefault(); } });
+document.querySelectorAll('button').forEach((b) => b.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowUp') { a.focus(); e.preventDefault(); }
+  if (e.key === 'ArrowRight' && b.id === 'go') { document.getElementById('plexhp').focus(); e.preventDefault(); }
+  if (e.key === 'ArrowLeft' && b.id === 'plexhp') { document.getElementById('go').focus(); e.preventDefault(); }
+}));
+(a.value ? document.getElementById('go') : a).focus();
+</script>
+</body></html>

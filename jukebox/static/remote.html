@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0C10">
+<title>Jukebox</title>
+<link rel="stylesheet" href="/static/remote.css">
+</head>
+<body>
+<header class="np" id="np">
+  <img id="np-art" alt="">
+  <div class="np-text"><div class="small acc" id="np-why">NOW PLAYING</div><div class="np-title" id="np-title">Nothing yet</div><div class="small dim" id="np-sub"></div></div>
+</header>
+<div class="rate">
+  <button id="love" class="chip" aria-pressed="false">♥ Love</button>
+  <button id="less" class="chip" aria-pressed="false">Less</button>
+  <button id="skip" class="chip">Vote skip</button>
+</div>
+
+<main>
+  <section id="tab-keypad" class="tab">
+    <div class="display"><span id="code">––</span><div class="right"><div id="code-song" class="strong">Pick a letter and a number</div><div id="picks" class="small dim"></div></div></div>
+    <div id="letters" class="keys"></div>
+    <div id="numbers" class="keys"></div>
+    <div class="row">
+      <button id="clear" class="ghost big">Clear</button>
+      <button id="add" class="primary big" disabled>Add to queue</button>
+    </div>
+  </section>
+
+  <section id="tab-line" class="tab hidden">
+    <label class="field">Find a song, album or artist<input id="search" type="search" placeholder="Search the collection" autocomplete="off"></label>
+    <div id="results"></div>
+    <h2>Up next</h2>
+    <div id="line"></div>
+  </section>
+
+  <section id="tab-albums" class="tab hidden">
+    <div id="albums" class="grid"></div>
+    <div id="album-detail" class="hidden"></div>
+  </section>
+
+  <section id="tab-owner" class="tab hidden">
+    <div id="owner-login">
+      <h2 id="pin-title">Owner</h2>
+      <label class="field"><span id="pin-label">PIN</span><input id="pin" type="password" inputmode="numeric" autocomplete="current-password"></label>
+      <button id="pin-go" class="primary">Unlock</button>
+    </div>
+    <div id="owner" class="hidden">
+      <div class="row"><button id="c-pause" class="ghost">Pause</button><button id="c-play" class="ghost">Play</button><button id="c-skip" class="ghost">Skip</button></div>
+      <h2>Session timer</h2>
+      <div class="row"><button class="ghost sess" data-m="30">30 min</button><button class="ghost sess" data-m="60">60 min</button><button class="ghost sess" data-m="90">90 min</button><button id="sess-stop" class="ghost">End</button></div>
+      <p id="sess-state" class="small dim"></p>
+      <h2>TVs</h2>
+      <label class="field">Code shown on the TV<input id="pair-code" inputmode="numeric" maxlength="4"></label>
+      <button id="pair-go" class="primary">Add this TV</button>
+      <div id="screens" class="small dim"></div>
+      <h2>Music source</h2>
+      <label class="field">Source<select id="s-kind"><option value="jellyfin">Jellyfin</option><option value="folder">Music folder</option></select></label>
+      <div id="jf-fields">
+        <label class="field">Jellyfin address<input id="s-url" placeholder="http://192.168.68.127:8096"></label>
+        <label class="field">API key (Jellyfin → Dashboard → API Keys)<input id="s-key"></label>
+        <label class="field">Jellyfin user (empty = first admin)<input id="s-user"></label>
+      </div>
+      <label class="field hidden" id="folder-field">Folder on the brain's computer<input id="s-folder"></label>
+      <div class="row"><button id="s-save" class="primary">Save</button><button id="s-test" class="ghost">Test</button></div>
+      <p id="s-msg" class="small dim"></p>
+      <h2>Guests</h2>
+      <label class="check"><input id="g-on" type="checkbox"> Guests can pick songs</label>
+      <label class="field">Picks per phone per hour (0 = no limit)<input id="g-picks" type="number" min="0" max="50"></label>
+      <label class="field">Skip votes needed (0 = off)<input id="g-skip" type="number" min="0" max="50"></label>
+      <label class="field">Join code (empty = anyone on the Wi-Fi)<input id="g-code"></label>
+      <label class="field">Line order<select id="g-order"><option value="votes">Most votes first</option><option value="fifo">First come, first served</option></select></label>
+      <label class="field">When nobody picked<select id="filler"><option value="shuffle">Shuffle everything</option><option value="favorites">Play favorites</option></select></label>
+      <button id="g-save" class="primary">Save</button>
+      <p><button id="logout" class="linkish">Lock owner settings</button></p>
+    </div>
+  </section>
+</main>
+
+<div id="join" class="sheet hidden">
+  <h2>Welcome</h2>
+  <label class="field">Your name (shown on the TV)<input id="j-name" maxlength="24" autocomplete="nickname"></label>
+  <label class="field hidden" id="j-code-field">Join code from the TV<input id="j-code" inputmode="numeric"></label>
+  <button id="j-go" class="primary big">Start picking</button>
+</div>
+
+<nav class="tabs">
+  <button data-tab="keypad" class="on">Keypad</button><button data-tab="line">Up next</button><button data-tab="albums">Albums</button><button data-tab="owner">Owner</button>
+</nav>
+<div id="toast" class="toast hidden"></div>
+<script src="/static/remote.js"></script>
+</body>
+</html>
