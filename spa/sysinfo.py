@@ -165,3 +165,62 @@ def screen_modes() -> dict:
         except OSError:
             continue
     return {"connected": connected, "modes": modes}
+
+
+THROTTLE_BITS = {
+    0: "Power supply too weak (under-voltage)",
+    1: "CPU speed capped",
+    2: "Slowed down (throttled)",
+    3: "Hot: soft temperature limit",
+}
+
+
+def _read(path: str) -> str:
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return ""
+
+
+def _throttled() -> int | None:
+    raw = _read("/sys/devices/platform/soc/soc:firmware/get_throttled")
+    if not raw and shutil.which("vcgencmd"):
+        try:
+            out = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=3).stdout
+            raw = out.strip().split("=")[-1]
+        except (OSError, subprocess.SubprocessError):
+            raw = ""
+    try:
+        return int(raw, 16) if raw else None  # "0x80008" or "80008"
+    except ValueError:
+        return None
+
+
+def health() -> dict:
+    """Live numbers for the Admin → Monitor page."""
+    temp = _read("/sys/class/thermal/thermal_zone0/temp")
+    freq = _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+    fmax = _read("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+    mem = {}
+    for line in _read("/proc/meminfo").splitlines():
+        k, _, v = line.partition(":")
+        if k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+            mem[k] = int(v.split()[0]) * 1024
+    t = _throttled()
+    now = [THROTTLE_BITS[b] for b in THROTTLE_BITS if t is not None and t & (1 << b)]
+    past = [THROTTLE_BITS[b] for b in THROTTLE_BITS if t is not None and t & (1 << (b + 16))]
+    up = _read("/proc/uptime").split()
+    return {
+        "temp_c": round(int(temp) / 1000, 1) if temp.isdigit() else None,
+        "cpu_mhz": int(freq) // 1000 if freq.isdigit() else None,
+        "cpu_max_mhz": int(fmax) // 1000 if fmax.isdigit() else None,
+        "load": [round(x, 2) for x in os.getloadavg()],
+        "cores": os.cpu_count() or 1,
+        "mem_total": mem.get("MemTotal"), "mem_available": mem.get("MemAvailable"),
+        "swap_total": mem.get("SwapTotal"), "swap_free": mem.get("SwapFree"),
+        "disk": disk(),
+        "throttled": f"0x{t:x}" if t is not None else None,
+        "throttled_now": now, "throttled_since_boot": past,
+        "uptime_s": int(float(up[0])) if up else None,
+        "services": {n: service_active(n) for n in ("spa-web", "spa-player", "mpd", "raspotify", "owntone", "spa-remote")},
+    }

@@ -68,6 +68,10 @@ function confirmBox(text, yesLabel = "Delete") {
     h("div", { class: "row end" }, btn("Cancel", () => { close(); res(false); }),
       btn(yesLabel, () => { close(); res(true); }, "primary"))]));
 }
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${hh}h` : hh ? `${hh}h ${mm}m` : `${mm} min`;
+}
 function field(label, input) { return h("label", { class: "field" }, h("span", {}, label), input); }
 function dropZone(text, accept, onFiles) {
   const input = h("input", { type: "file", multiple: true, accept, style: "display:none",
@@ -746,9 +750,62 @@ VIEWS.admin = async (v) => {
   const reload = () => { v.innerHTML = ""; VIEWS.admin(v); };
   const sub = VIEWS.admin.sub || "general";
   const tabs = h("div", { class: "tabs2" });
-  for (const [id, label] of [["general", "General"], ["network", "Wi-Fi & remote"], ["users", "Users"], ["drive", "Google Drive"], ["app", "Install app"], ["logs", "Logs"]])
+  for (const [id, label] of [["general", "General"], ["monitor", "Monitor"], ["network", "Wi-Fi & remote"], ["users", "Users"], ["drive", "Google Drive"], ["app", "Install app"], ["logs", "Logs"]])
     tabs.append(h("button", { class: sub === id ? "on" : "", onclick: () => { VIEWS.admin.sub = id; reload(); } }, label));
   v.append(tabs);
+
+  if (sub === "monitor") {
+    const tiles = h("div", { class: "mon-grid" });
+    const warn = h("div");
+    const svc = h("div", { class: "row small", style: "flex-wrap:wrap" });
+    const hist = { temp: [], fps: [], load: [] };
+    const gb = (b) => (b / 1073741824).toFixed(1) + " GB", mb = (b) => Math.round(b / 1048576) + " MB";
+    const spark = (arr, lo, hi) => {
+      if (arr.length < 2) return h("div", { class: "spark" });
+      const pts = arr.map((y, i) => `${(i / (arr.length - 1)) * 100},${30 - ((Math.min(hi, Math.max(lo, y)) - lo) / (hi - lo)) * 28 - 1}`).join(" ");
+      const d = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      d.setAttribute("viewBox", "0 0 100 30"); d.setAttribute("preserveAspectRatio", "none"); d.classList.add("spark");
+      d.innerHTML = `<polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/>`;
+      return d;
+    };
+    const tile = (label, value, sub, level, sp) => h("div", { class: "mon " + (level || "") },
+      h("div", { class: "small muted" }, label), h("div", { class: "mon-v" }, value), sub ? h("div", { class: "small muted" }, sub) : null, sp || null);
+    async function tick() {
+      if (!tiles.isConnected && hist.temp.length) return false;
+      const m = await api("/api/system/health").catch(() => null);
+      if (!m) return true;
+      const st = m.screen && Date.now() / 1000 - m.screen.at < 10 ? m.screen : null;
+      for (const [k, val] of [["temp", m.temp_c], ["fps", st ? st.fps : null], ["load", m.load[0]]]) {
+        if (val != null) { hist[k].push(val); if (hist[k].length > 120) hist[k].shift(); }
+      }
+      const t = m.temp_c, slow = m.cpu_max_mhz && m.cpu_mhz && m.cpu_mhz < m.cpu_max_mhz * 0.9;
+      const memUsed = m.mem_total - m.mem_available;
+      tiles.innerHTML = "";
+      tiles.append(
+        tile("Temperature", t != null ? `${t} °C` : "?", t == null ? "" : t >= 70 ? "Too hot" : t >= 60 ? "Warm: may slow down" : "OK", t >= 70 ? "bad" : t >= 60 ? "warn" : "good", spark(hist.temp, 30, 85)),
+        tile("CPU speed", m.cpu_mhz ? `${m.cpu_mhz} MHz` : "?", m.cpu_max_mhz ? `max ${m.cpu_max_mhz} MHz` : "", slow ? "warn" : "good"),
+        tile("CPU load", `${m.load[0]}`, `of ${m.cores} cores · 5 min ${m.load[1]}`, m.load[0] > m.cores * 0.85 ? "bad" : m.load[0] > m.cores * 0.6 ? "warn" : "good", spark(hist.load, 0, m.cores)),
+        tile("Video FPS", st ? `${st.fps ?? "–"}` : "–", st ? `target ${st.target_fps ?? "?"} · dropped ${st.dropped_recent} (2 s) · ${st.hwdec}` : "no video playing",
+          st ? (st.dropped_recent > 0 ? "bad" : "good") : "", spark(hist.fps, 0, 60)),
+        tile("Memory", m.mem_total ? `${mb(memUsed)} used` : "?", m.mem_total ? `of ${mb(m.mem_total)} · swap ${mb(m.swap_total - m.swap_free)}` : "",
+          m.mem_available < 80 * 1048576 ? "warn" : "good"),
+        tile("Storage", `${gb(m.disk.free)} free`, `of ${gb(m.disk.total)}`, m.disk.free < 1073741824 ? "warn" : "good"),
+        tile("Up for", m.uptime_s != null ? fmtUptime(m.uptime_s) : "?", m.throttled ? `throttle flags ${m.throttled}` : ""));
+      warn.innerHTML = "";
+      if (m.throttled_now.length) warn.append(h("div", { class: "notice bad" }, "Right now: " + m.throttled_now.join(" · ")));
+      else if (m.throttled_since_boot.length) warn.append(h("div", { class: "notice warn" }, "Since boot (not now): " + m.throttled_since_boot.join(" · ")));
+      else if (m.throttled) warn.append(h("div", { class: "notice good" }, "No overheating or power problems since boot."));
+      svc.innerHTML = "";
+      for (const [n, on] of Object.entries(m.services)) svc.append(h("span", { class: "pill " + (on ? "on" : "off") }, (on ? "● " : "○ ") + n));
+      return true;
+    }
+    v.append(h("div", { class: "card" }, h("h2", {}, "Monitor"),
+      h("p", { class: "small muted" }, "Live, updates every 3 seconds. Graphs show the time this page has been open."),
+      warn, tiles, h("h3", {}, "Services"), svc,
+      h("p", { class: "small muted" }, "Under-voltage means the power supply or cable is too weak (use the official 5.1 V 2.5 A supply). The soft temperature limit slows the Pi to keep it cool.")));
+    await tick();
+    const timer = setInterval(async () => { if (!(await tick())) clearInterval(timer); }, 3000);
+  }
 
   if (sub === "general") {
     const updOut = h("div", { class: "small" });

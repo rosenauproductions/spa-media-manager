@@ -38,7 +38,7 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 | **Radio** | Internet radio and stream links. Tap to play, or add them to playlists. |
 | **Screen** | Videos and images: upload, download, enable/disable, date windows, per-item times, video playlists, schedules, "play now", skip, blank screen. |
 | **Speakers** | Choose the **primary speakers**: the 3.5 mm jack, any Sonos speakers, or both. Also has Sonos volumes and Spotify. |
-| **Admin** | Updates, Wi-Fi, hotspot, remote access, users, Google Drive, sound card, clock, backup, logs, reboot. |
+| **Admin** | Updates, **Monitor** (temperature, overheating/power warnings, CPU, memory, storage, video FPS, services), Wi-Fi, hotspot, remote access, users, Google Drive, sound card, clock, backup, logs, reboot. |
 
 **Videos never make sound.** Music owns the speakers.
 

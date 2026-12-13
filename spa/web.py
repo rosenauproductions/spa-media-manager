@@ -823,6 +823,11 @@ def system_info():
     }
 
 
+@app.get("/api/system/health")
+def system_health():
+    return {**sysinfo.health(), "screen": _player_state().get("stats")}
+
+
 @app.get("/api/system/check-update")
 def system_check_update():
     return sysinfo.check_for_update()
