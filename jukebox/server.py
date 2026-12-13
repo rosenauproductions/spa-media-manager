@@ -101,6 +101,16 @@ def apk():
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+@app.middleware("http")
+async def fresh_pages(request: Request, call_next):
+    """Pages and scripts are checked every time, so the TV picks up an update when the app reopens."""
+    r = await call_next(request)
+    p = request.url.path
+    if p in ("/", "/tv") or p.endswith((".js", ".css", ".html")):
+        r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
 # --- everyone ---
 @app.get("/api/state")
 def state(request: Request, response: Response):
