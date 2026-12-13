@@ -181,9 +181,21 @@
     document.querySelector('.tabs [data-tab=albums]').click();
     const a = await api('/api/albums/' + encodeURIComponent(id)), box = $('album-detail');
     box.innerHTML = '';
+    const pic = el('img', 'albumart'); pic.alt = ''; pic.src = art(a.id, 400) + '&v=' + Date.now(); pic.onerror = () => pic.remove();
     const back = el('button', 'linkish', '‹ All albums'); back.onclick = () => { box.classList.add('hidden'); $('albums').classList.remove('hidden'); };
-    box.append(back, el('h2', '', `${a.code} · ${a.title}`), el('p', 'small dim', a.artist || ''));
+    box.append(back, pic, el('h2', '', `${a.code} · ${a.title}`), el('p', 'small dim', a.artist || ''));
     a.songs.forEach((s) => box.appendChild(songRow(s, 'Add', async () => { await post('/api/pick', { id: s.id }); toast(s.code + ' is in the line'); refresh(); })));
+    if (st && st.admin) {   // owner: fix the album's picture
+      const row = el('div', 'row'), find = el('button', 'ghost', 'Find cover'), local = el('button', 'ghost', 'Use local artwork'), opts = el('div', 'covers');
+      find.onclick = safe(async () => {
+        find.textContent = 'Looking…'; const r = await api('/api/admin/art/' + encodeURIComponent(a.id)); find.textContent = 'Find cover'; opts.innerHTML = '';
+        if (!r.candidates.length) opts.textContent = 'Nothing found online.';
+        r.candidates.forEach((c) => { const b = el('button', 'cover'); const im = el('img'); im.src = c.thumb; im.alt = c.album; b.append(im, el('span', 'small dim', `${c.source} · ${Math.round(c.score * 100)}%`));
+          b.onclick = safe(async () => { await post('/api/admin/art/' + encodeURIComponent(a.id), { url: c.url }); toast('Cover saved'); albumsLoaded = false; openAlbum(a.id); }); opts.appendChild(b); });
+      });
+      local.onclick = safe(async () => { await api('/api/admin/art/' + encodeURIComponent(a.id), { method: 'DELETE' }); toast('Using the album\'s own artwork'); albumsLoaded = false; openAlbum(a.id); });
+      row.append(find, local); box.append(el('h3', '', 'Album picture'), row, opts);
+    }
     $('albums').classList.add('hidden'); box.classList.remove('hidden'); scrollTo(0, 0);
   });
 

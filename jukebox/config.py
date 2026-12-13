@@ -44,7 +44,9 @@ DEFAULTS: dict = {
     "cards": True,
     # When nobody picked anything: "shuffle" (whole collection) or "favorites".
     "filler": "shuffle",
-    "no_repeat_minutes": 90,      # a song that played recently isn't picked again by shuffle
+    "no_repeat_minutes": 90,
+    # albums with no picture of their own get a cover looked up online (artist + album names only)
+    "art_online": True,      # a song that played recently isn't picked again by shuffle
 }
 
 _lock = threading.Lock()

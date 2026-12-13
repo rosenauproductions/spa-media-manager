@@ -241,3 +241,29 @@ def test_remote_source_lists_and_streams(tmp_path, monkeypatch):
             assert resp.status == 206 and resp.read() == bytes([0, 1, 2, 3])
     finally:
         r.close()
+
+
+def test_local_art_first_then_found_cover(tmp_path, monkeypatch):
+    from jukebox import art, config as jcfg
+    from jukebox.sources.folder import Folder
+
+    monkeypatch.setattr(jcfg, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(jcfg, "ART_CACHE", tmp_path / "art")
+    monkeypatch.setattr(art, "COVERS", tmp_path / "covers")
+    monkeypatch.setattr(art, "STATE", tmp_path / "state" / "covers.json")
+    monkeypatch.setattr(jcfg, "load", lambda: {"art_online": False})
+    a1 = tmp_path / "music" / "Artist" / "With Art"
+    a2 = tmp_path / "music" / "Artist" / "No Art"
+    a1.mkdir(parents=True), a2.mkdir(parents=True)
+    (a1 / "01 One.mp3").write_bytes(b"x")
+    (a1 / "scan.jpg").write_bytes(b"own picture")
+    (a2 / "01 Two.mp3").write_bytes(b"x")
+    src = Folder(str(tmp_path / "music"))
+    by = {a["title"]: a for a in src.albums()}
+    assert art.get(src, by["With Art"], by["With Art"]["id"], 200)[0] == b"own picture"
+    assert art.get(src, by["No Art"], by["No Art"]["id"], 200) is None
+    art.COVERS.mkdir()
+    art.ours(by["No Art"]["id"]).write_bytes(b"found")
+    assert art.get(src, by["No Art"], by["No Art"]["id"], 200)[0] == b"found"
+    art.use_local(by["No Art"]["id"])
+    assert art.get(src, by["No Art"], by["No Art"]["id"], 200) is None

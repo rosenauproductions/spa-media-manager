@@ -60,3 +60,7 @@ h2{font-size:16px;margin:22px 0 8px}
 .cardlist li div{min-width:0}.cardlist li .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cardlist li .a{font-size:12px;color:#5d4a3a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cardlist li.on{background:#ffd27a}
+.albumart{display:block;width:60%;max-width:260px;aspect-ratio:1;object-fit:cover;border-radius:10px;margin:10px auto}
+.covers{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.covers .cover{background:none;border:1px solid var(--line);border-radius:10px;padding:4px;color:inherit;display:flex;flex-direction:column;gap:2px}
+.covers img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px}

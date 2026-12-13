@@ -103,6 +103,18 @@ class Folder(Source):
                 p = self.root / a["dir"] / c
                 if p.exists():
                     return p.read_bytes(), "image/png" if p.suffix == ".png" else "image/jpeg"
+            # any other picture in the album folder, then the picture inside the first song
+            d = self.root / a["dir"]
+            pics = sorted(x for x in d.iterdir() if x.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+                          and not any(k in x.stem.lower() for k in ("fanart", "logo", "banner", "back")))
+            if pics:
+                return pics[0].read_bytes(), "image/png" if pics[0].suffix.lower() == ".png" else "image/jpeg"
+            from ..art import embedded
+
+            for sid in self._by_album.get(a["id"], [])[:1]:
+                got = embedded(self.root / self._songs[sid]["path"])
+                if got:
+                    return got
         return None
 
     def status(self) -> dict:

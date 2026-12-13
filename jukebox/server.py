@@ -14,7 +14,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import brain as brain_mod, config, sources
+from . import art as art_mod, brain as brain_mod, config, sources
 from .brain import BrainError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -149,7 +149,15 @@ def art(item_id: str, size: int = 500):
     safe = "".join(c for c in item_id if c.isalnum() or c in "-_")[:64]
     f = config.ART_CACHE / f"{safe}_{size}"
     if not f.exists():
-        got = B().source().art(item_id, size)
+        src = B().source()
+        album = next((a for a in src.albums() if a["id"] == item_id), None)
+        if album is None:
+            try:
+                song = src.song(item_id)
+            except Exception:
+                song = None
+            album = next((a for a in src.albums() if song and a["id"] == song.get("album_id")), None)
+        got = art_mod.get(src, album, album["id"] if album else item_id, size)
         if not got:
             raise HTTPException(404, "No picture")
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -452,6 +460,33 @@ def _proxy(url: str, rng: str | None):
             r.close()
     return StreamingResponse(body(), status_code=r.status, headers=headers,
                              media_type=r.headers.get("Content-Type") or "audio/mpeg")
+
+
+@app.get("/api/admin/art/{album_id}", dependencies=[Depends(admin)])
+def art_options(album_id: str):
+    a = B().album(album_id)
+    try:
+        found = art_mod.find(a.get("artist", ""), a.get("title", ""))
+    except Exception:
+        found = []
+    return {**art_mod.info(a["id"]), "candidates": found}
+
+
+@app.post("/api/admin/art/{album_id}", dependencies=[Depends(admin)])
+def art_pick(album_id: str, body: dict = Body(...)):
+    a = B().album(album_id)
+    try:
+        art_mod.save_url(a["id"], str(body.get("url", "")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return art_mod.info(a["id"])
+
+
+@app.delete("/api/admin/art/{album_id}", dependencies=[Depends(admin)])
+def art_use_local(album_id: str):
+    a = B().album(album_id)
+    art_mod.use_local(a["id"])
+    return art_mod.info(a["id"])
 
 
 @app.post("/api/admin/source/rescan", dependencies=[Depends(admin)])
