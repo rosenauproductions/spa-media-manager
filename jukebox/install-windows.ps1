@@ -87,7 +87,7 @@ New-NetFirewallRule -DisplayName 'Jukebox brain' -Direction Inbound -Protocol TC
 Say 'Starting the jukebox'
 Start-ScheduledTask -TaskName $Task
 $ok = $false
-for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+for ($i = 0; $i -lt 120 -and -not $ok; $i++) {   # the first start is slow (Python compiles everything once)
     Start-Sleep -Seconds 1
     try { Invoke-RestMethod "http://localhost:$Port/api/state" -TimeoutSec 2 | Out-Null; $ok = $true } catch { }
 }
