@@ -21,10 +21,13 @@ case "$cmd" in
     echo "Clock set to $(date)" ;;
   audio-card)
     [[ ${1:-} =~ ^[A-Za-z0-9_-]{1,32}$ ]] || die "bad card name"
-    sed "s/@CARD@/$1/g" "$SPA_APP/system/asound.conf" > /etc/asound.conf
+    tpl="$SPA_APP/system/asound.conf"
+    case "$1" in *[Hh][Dd][Mm][Ii]*) tpl="$SPA_APP/system/asound-hdmi.conf" ;; esac
+    sed "s/@CARD@/$1/g" "$tpl" > /etc/asound.conf
     amixer -q -c "$1" sset PCM 100% unmute 2>/dev/null || amixer -q -c "$1" sset Master 100% unmute 2>/dev/null || true
     systemctl restart mpd.service
     systemctl is-enabled --quiet raspotify 2>/dev/null && systemctl restart raspotify
+    systemctl is-enabled --quiet shairport-sync 2>/dev/null && systemctl restart shairport-sync
     echo "Music now plays through $1" ;;
   spotify)
     case ${1:-} in

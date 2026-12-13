@@ -86,13 +86,20 @@ def audio_cards() -> list[dict]:
     except OSError:
         return cards
     for m in re.finditer(r"^\s*(\d+)\s+\[(\S+)\s*\]:\s*(.*?)\s*-\s*(.*)$", text, re.M):
-        cards.append({"index": int(m.group(1)), "id": m.group(2), "driver": m.group(3), "name": m.group(4)})
+        cid, name = m.group(2), m.group(4)
+        if cid == "Headphones":
+            label = "3.5 mm headphone jack"
+        elif "hdmi" in cid.lower() or "hdmi" in name.lower():
+            label = "HDMI (TV speakers)"
+        else:
+            label = f"{name} (USB / other)"
+        cards.append({"index": int(m.group(1)), "id": cid, "driver": m.group(3), "name": name, "label": label})
     return cards
 
 
 def current_audio_card() -> str:
     try:
-        m = re.search(r'pcm\s+"hw:CARD=([^,"]+)', Path("/etc/asound.conf").read_text())
+        m = re.search(r'pcm\s+"(?:hw|hdmi):CARD=([^,"]+)', Path("/etc/asound.conf").read_text())
         return m.group(1) if m else ""
     except OSError:
         return ""

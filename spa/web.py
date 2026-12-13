@@ -17,7 +17,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, config, drive, library, media_tools, music, sonos, sysinfo, youtube
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, sysinfo, youtube
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -72,6 +72,11 @@ async def auth_error(_, e):
 
 @app.exception_handler(music.MusicError)
 async def music_error(_, e):
+    return JSONResponse({"detail": str(e)}, status_code=503)
+
+
+@app.exception_handler(airplay.AirPlayError)
+async def airplay_error(_, e):
     return JSONResponse({"detail": str(e)}, status_code=503)
 
 
@@ -355,18 +360,37 @@ def spotify_set(body: dict = Body(...)):
 @app.get("/api/outputs")
 def outputs_get():
     out = config.load_settings()["outputs"]
-    return {"jack": out.get("jack", True), "sonos": out.get("sonos", []), "last_error": output_manager.last_error}
+    return {"jack": out.get("jack", True), "sonos": out.get("sonos", []), "airplay": out.get("airplay", []),
+            "card": sysinfo.current_audio_card(), "cards": sysinfo.audio_cards(),
+            "last_error": output_manager.last_error}
 
 
 @app.put("/api/outputs")
 def outputs_put(body: dict = Body(...)):
-    new = {"jack": bool(body.get("jack", True)), "sonos": list(body.get("sonos") or [])}
-    if not new["jack"] and not new["sonos"]:
+    new = {"jack": bool(body.get("jack", True)), "sonos": list(body.get("sonos") or []),
+           "airplay": [str(x) for x in body.get("airplay") or []]}
+    if not new["jack"] and not new["sonos"] and not new["airplay"]:
         bad("Pick at least one speaker")
     config.save_settings({"outputs": new})
     output_manager.last_error = ""
     output_manager.poke()
     return new
+
+
+@app.get("/api/airplay")
+def airplay_list():
+    return airplay.speakers()
+
+
+@app.post("/api/airplay/{oid}/{op}")
+def airplay_op(oid: str, op: str, body: dict = Body(default={})):
+    if op == "volume":
+        airplay.set_volume(oid, body["volume"])
+    elif op == "pin":
+        airplay.send_pin(oid, str(body.get("pin", "")))
+    else:
+        bad("Unknown action", 404)
+    return {"ok": True}
 
 
 @app.get("/api/sonos")

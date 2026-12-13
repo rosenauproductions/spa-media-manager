@@ -48,6 +48,25 @@ if [ "${SPA_SPOTIFY:-1}" = 1 ] && ! dpkg -s raspotify >/dev/null 2>&1; then
   curl -fsSL https://dtcooper.github.io/raspotify/install.sh | sh || echo "raspotify install failed; Spotify will be unavailable."
 fi
 
+# AirPlay out (OwnTone: plays SpaCast music to Sonos/HomePod/AirPlay speakers) and
+# AirPlay in (shairport-sync: SpaCast shows up as an AirPlay speaker). SPA_AIRPLAY=0 to skip.
+if [ "${SPA_AIRPLAY:-1}" = 1 ]; then
+  if ! dpkg -s owntone >/dev/null 2>&1; then
+    say "Installing OwnTone (AirPlay speakers, incl. Sonos)"
+    codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+    if curl -fsSL https://raw.githubusercontent.com/owntone/owntone-apt/refs/heads/master/repo/rpi/owntone.gpg \
+         | gpg --dearmor --yes -o /usr/share/keyrings/owntone-archive-keyring.gpg; then
+      echo "deb [signed-by=/usr/share/keyrings/owntone-archive-keyring.gpg] http://www.gyfgafguf.dk/raspbian/owntone/ $codename contrib" \
+        > /etc/apt/sources.list.d/owntone.list
+      (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y owntone) || echo "OwnTone install failed; AirPlay speakers unavailable for now."
+    fi
+  fi
+  if ! dpkg -s shairport-sync >/dev/null 2>&1; then
+    say "Installing shairport-sync (SpaCast as an AirPlay speaker)"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y shairport-sync || echo "shairport-sync install failed."
+  fi
+fi
+
 # yt-dlp needs a JavaScript runtime (deno) for YouTube. Available for 64-bit Pi OS only.
 if [ "$(uname -m)" = aarch64 ] && ! command -v deno >/dev/null && [ ! -x /usr/local/bin/deno ]; then
   say "Installing deno (helps YouTube downloads)"
@@ -86,16 +105,35 @@ if [ -f "$CONFIG_TXT" ] && ! grep -q '^dtparam=audio=on' "$CONFIG_TXT"; then
   echo 'dtparam=audio=on' >> "$CONFIG_TXT"
 fi
 CARD=""
-if [ -f /etc/asound.conf ]; then CARD=$(grep -o 'hw:CARD=[^,"]*' /etc/asound.conf | head -1 | cut -d= -f2 || true); fi
+if [ -f /etc/asound.conf ]; then CARD=$(grep -oE '(hw|hdmi):CARD=[^,"]*' /etc/asound.conf | head -1 | cut -d= -f2 || true); fi
 if [ -z "$CARD" ]; then
   if grep -q '\[Headphones' /proc/asound/cards 2>/dev/null; then CARD=Headphones
   else CARD=$(awk -F'[][]' '/^ *[0-9]+ \[/ && $2 !~ /vc4hdmi|HDMI/ {gsub(/ /,"",$2); print $2; exit}' /proc/asound/cards)
   fi
   CARD=${CARD:-Headphones}
 fi
-sed "s/@CARD@/$CARD/g" "$APP/system/asound.conf" > /etc/asound.conf
+ASOUND_TPL="$APP/system/asound.conf"
+case "$CARD" in *[Hh][Dd][Mm][Ii]*) ASOUND_TPL="$APP/system/asound-hdmi.conf" ;; esac
+sed "s/@CARD@/$CARD/g" "$ASOUND_TPL" > /etc/asound.conf
 amixer -q -c "$CARD" sset PCM 100% unmute 2>/dev/null || true
 alsactl store 2>/dev/null || true
+
+# AirPlay pipe: MPD writes music here, OwnTone reads it.
+mkdir -p /srv/spacast-airplay
+chown "$SPA_USER:$SPA_USER" /srv/spacast-airplay; chmod 755 /srv/spacast-airplay
+[ -p /srv/spacast-airplay/SpaCast ] || { rm -f /srv/spacast-airplay/SpaCast; mkfifo -m 0666 /srv/spacast-airplay/SpaCast; }
+chown "$SPA_USER:$SPA_USER" /srv/spacast-airplay/SpaCast
+if dpkg -s owntone >/dev/null 2>&1; then
+  [ -f /etc/owntone.conf.orig ] || cp /etc/owntone.conf /etc/owntone.conf.orig 2>/dev/null || true
+  install -m 0644 "$APP/system/owntone.conf" /etc/owntone.conf
+  systemctl enable owntone >/dev/null 2>&1; systemctl restart owntone || true
+fi
+if dpkg -s shairport-sync >/dev/null 2>&1; then
+  install -m 0755 -o root -g root "$APP/system/airplay-in.sh" /usr/local/bin/spa-airplay-in
+  [ -f /etc/shairport-sync.conf.orig ] || cp /etc/shairport-sync.conf /etc/shairport-sync.conf.orig 2>/dev/null || true
+  sed "s/@NAME@/SpaCast/" "$APP/system/shairport-sync.conf" > /etc/shairport-sync.conf
+  systemctl enable shairport-sync >/dev/null 2>&1; systemctl restart shairport-sync || true
+fi
 
 # MPD (music)
 [ -f /etc/mpd.conf.orig ] || cp /etc/mpd.conf /etc/mpd.conf.orig 2>/dev/null || true

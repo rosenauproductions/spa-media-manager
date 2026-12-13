@@ -574,32 +574,58 @@ VIEWS.screen = async (v) => {
 
 // ----- Speakers -----
 VIEWS.speakers = async (v) => {
-  const out = await api("/api/outputs").catch(() => ({ jack: true, sonos: [] }));
+  const out = await api("/api/outputs").catch(() => ({ jack: true, sonos: [], airplay: [], cards: [] }));
   const spot = await api("/api/spotify").catch(() => null);
+  const cur = (out.cards || []).find((c) => c.id === out.card);
   const jack = h("input", { type: "checkbox", checked: out.jack, disabled: !isAdmin() });
-  const sonosList = h("ul", { class: "list" });
-  const chosen = new Set(out.sonos);
+  const sonosList = h("ul", { class: "list" }), apList = h("ul", { class: "list" });
+  const chosen = new Set(out.sonos), chosenAp = new Set(out.airplay || []);
   async function save() {
-    await act(() => api("/api/outputs", { method: "PUT", body: { jack: jack.checked, sonos: [...chosen] } }), "Speakers saved");
+    await act(() => api("/api/outputs", { method: "PUT", body: { jack: jack.checked, sonos: [...chosen], airplay: [...chosenAp] } }), "Speakers saved");
   }
   jack.onchange = save;
+  const cardSel = h("select", { disabled: !isAdmin() }, (out.cards || []).map((c) => h("option", { value: c.id }, c.label || c.id)));
+  cardSel.value = out.card;
+  cardSel.onchange = () => act(() => api("/api/system/audio-card", { body: { card: cardSel.value } }), "Built-in output changed");
   v.append(h("div", { class: "card" }, h("h2", {}, "Primary speakers"),
-    h("p", { class: "small muted" }, "Music plays on every speaker ticked here. Sonos speakers start and stop with the music (a few seconds behind)."),
-    h("ul", { class: "list" }, h("li", {}, jack, h("div", { class: "t" }, h("b", {}, "Built-in speakers (3.5 mm jack)"),
-      h("div", { class: "small muted" }, "Or the USB sound card chosen in Admin")))),
-    h("div", { class: "row", style: "margin-top:10px" }, h("h3", { class: "grow" }, "Sonos"),
+    h("p", { class: "small muted" }, "Music plays on every speaker ticked here. Sonos and AirPlay speakers start and stop with the music, a couple of seconds behind the built-in output."),
+    h("ul", { class: "list" }, h("li", {}, jack, h("div", { class: "t" }, h("b", {}, "Built-in output"),
+      h("div", { class: "small muted" }, cur ? cur.label : "3.5 mm jack")), (out.cards || []).length ? cardSel : null)),
+    h("div", { class: "row", style: "margin-top:10px" }, h("h3", { class: "grow" }, "AirPlay speakers (Sonos, HomePod, AirPlay TVs)"),
+      btn("Refresh", () => loadAirplay(), "sm")),
+    apList,
+    h("div", { class: "row", style: "margin-top:10px" }, h("h3", { class: "grow" }, "Sonos (direct)"),
       btn("Search again", () => loadSonos(true), "sm")),
     sonosList, out.last_error ? h("p", { class: "small warn" }, out.last_error) : null,
+    h("p", { class: "small muted" }, "Tip: pick a Sonos speaker under AirPlay or under Sonos (direct), not both. AirPlay usually starts faster."),
     isAdmin() ? null : h("p", { class: "small muted" }, "Only admins can change the primary speakers.")));
+  v.append(h("div", { class: "card" }, h("h2", {}, "Play to SpaCast from a phone"),
+    h("p", {}, "SpaCast is an AirPlay speaker named “SpaCast”. On an iPhone, iPad or Mac, choose it from the AirPlay menu. SpaCast's own music pauses while someone plays to it.")));
   if (spot) {
     const nameIn = h("input", { type: "text", value: spot.name });
     v.append(h("div", { class: "card" }, h("h2", {}, "Spotify"),
       h("p", {}, spot.active ? h("span", { class: "pill on" }, "On") : h("span", { class: "pill off" }, "Off"),
-        ` In the Spotify app, tap the speaker icon and choose “${spot.name}”. Needs Spotify Premium. It plays through the 3.5 mm jack and pauses SpaCast music.`),
+        ` In the Spotify app, tap the speaker icon and choose “${spot.name}”. Needs Spotify Premium. It plays through the built-in output and pauses SpaCast music.`),
       h("p", { class: "small muted" }, "To play Spotify on Sonos, pick the Sonos speaker in Spotify directly: Sonos has Spotify built in."),
       isAdmin() ? h("div", { class: "row" }, h("div", { class: "grow" }, nameIn),
         btn("Rename", () => act(() => api("/api/spotify", { body: { name: nameIn.value } }), "Renamed"), "sm"),
         btn(spot.active ? "Turn off" : "Turn on", async () => { await act(() => api("/api/spotify", { body: { enabled: !spot.active } })); v.innerHTML = ""; VIEWS.speakers(v); }, "sm")) : null));
+  }
+  async function loadAirplay() {
+    apList.innerHTML = ""; apList.append(h("li", { class: "muted" }, "Looking for AirPlay speakers…"));
+    const sp = await api("/api/airplay").catch((e) => { apList.innerHTML = ""; apList.append(h("li", { class: "muted" }, e.message)); return null; });
+    if (!sp) return;
+    apList.innerHTML = "";
+    if (!sp.length) apList.append(h("li", { class: "muted" }, "No AirPlay speakers found yet. They can take a minute to appear after the Pi starts."));
+    for (const s of sp) {
+      const cb = h("input", { type: "checkbox", checked: chosenAp.has(s.id), disabled: !isAdmin(),
+        onchange: () => { cb.checked ? chosenAp.add(s.id) : chosenAp.delete(s.id); save(); } });
+      const vol = h("input", { type: "range", min: 0, max: 100, value: s.volume, style: "max-width:160px",
+        onchange: () => api(`/api/airplay/${s.id}/volume`, { body: { volume: +vol.value } }) });
+      apList.append(h("li", {}, cb, h("div", { class: "t" }, h("b", {}, s.name), h("div", { class: "small muted" }, s.type + (s.selected ? " · playing SpaCast" : ""))),
+        s.needs_pin && isAdmin() ? btn("Enter PIN", async () => { const pin = prompt(`PIN shown on ${s.name}`); if (pin)
+          await act(() => api(`/api/airplay/${s.id}/pin`, { body: { pin } }), "Paired"); }, "sm") : null, vol));
+    }
   }
   async function loadSonos(refresh) {
     sonosList.innerHTML = ""; sonosList.append(h("li", { class: "muted" }, "Looking for Sonos speakers…"));
@@ -616,7 +642,7 @@ VIEWS.speakers = async (v) => {
         h("div", { class: "small muted" }, s.error ? s.error : s.playing_ours ? "Playing SpaCast" : (s.state || "").toLowerCase())), vol));
     }
   }
-  loadSonos(false);
+  loadAirplay(); loadSonos(false);
 };
 
 // ----- Admin -----
@@ -633,7 +659,7 @@ VIEWS.admin = async (v) => {
 
   if (sub === "general") {
     const updOut = h("div", { class: "small" });
-    const card = h("select", {}, sys.audio_cards.filter((c) => !/hdmi/i.test(c.id + c.name)).map((c) => h("option", { value: c.id }, `${c.id} — ${c.name}`)));
+    const card = h("select", {}, sys.audio_cards.map((c) => h("option", { value: c.id }, c.label || c.id)));
     card.value = sys.audio_card;
     const piTime = new Date(sys.time), drift = Math.abs(piTime - new Date()) / 60000;
     const localLogin = h("input", { type: "checkbox", checked: sys.local_login, onchange: () =>
@@ -654,7 +680,8 @@ VIEWS.admin = async (v) => {
           setTimeout(() => location.reload(), 60000);
         }, "primary")), updOut),
       h("div", { class: "card" }, h("h2", {}, "Music output"),
-        field("Sound card for music (Headphones = 3.5 mm jack)", card),
+        field("Built-in music output", card),
+        h("p", { class: "small muted" }, "3.5 mm jack, HDMI (the TV's speakers) or a USB sound card. Videos stay silent either way."),
         h("div", { class: "row end" }, btn("Use this sound card", () => act(() => api("/api/system/audio-card", { body: { card: card.value } }), "Switched"), "primary"))),
       h("div", { class: "card" }, h("h2", {}, "Clock"),
         h("p", {}, `Pi time: ${piTime.toLocaleString()}`, drift > 2 ? h("span", { class: "warn" }, ` (off by ${Math.round(drift)} min)`) : h("span", { class: "ok" }, " ✓")),

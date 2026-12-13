@@ -10,6 +10,7 @@ from . import config
 
 JACK_OUTPUT = "Speakers (3.5 mm)"
 SONOS_OUTPUT = "Sonos stream"
+AIRPLAY_OUTPUT = "AirPlay stream"
 
 _lock = threading.Lock()
 

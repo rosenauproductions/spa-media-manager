@@ -3,7 +3,7 @@
 A light, self-contained media manager for a Raspberry Pi 3B (or newer) on a TV:
 
 - **Screen:** silent videos and images on HDMI, with playlists, schedules, date windows, enable/disable, "play now", downloads, and a Google Drive drop folder.
-- **Music:** plays through the **3.5 mm jack** by default. It has a library (upload, delete, download), playlists, web radio, YouTube audio, Spotify Connect and Sonos speakers.
+- **Music:** plays through the **3.5 mm jack** by default (or HDMI or USB). It has a library (upload, delete, download), playlists, web radio, YouTube audio and Spotify Connect, and it plays to AirPlay speakers (including Sonos). It's also an AirPlay speaker itself.
 - **Works offline:** it boots straight into playback with no Wi-Fi or internet. If there's no network, it makes its own Wi-Fi so you can still reach the admin page.
 - **One web app** for phone and desktop. It can be installed like an app on iPhone, Android, Windows and Mac, and reached from anywhere through a private Cloudflare link with logins.
 - **Easy updates:** tap **Admin → Update now**, or run `sudo ./update.sh`.
@@ -62,7 +62,10 @@ The TV briefly shows how to reach the admin page whenever the network changes. I
 
 - **Spotify:** in the Spotify app, tap the speaker icon and choose **SpaCast**. This needs **Spotify Premium**. It plays through the 3.5 mm jack and pauses SpaCast music. To use Spotify on Sonos, pick the Sonos speaker in Spotify directly.
 - **YouTube audio:** paste a link in Library. The audio is saved to the `YouTube` folder. It occasionally breaks when YouTube changes things, and **Update** refreshes the downloader (yt-dlp). For personal use; downloading is against YouTube's terms.
-- **Sonos:** tick speakers under **Speakers**. SpaCast streams the music to them over your network, a few seconds behind the jack. The Pi and the Sonos speakers must be on the same network.
+- **AirPlay speakers (including Sonos):** tick them under **Speakers → AirPlay speakers**. SpaCast sends the music through [OwnTone](https://owntone.github.io/owntone-server/), a couple of seconds behind the built-in output. HomePods, AirPlay TVs and any other AirPlay 2 speaker work the same way.
+- **Sonos (direct):** older Sonos speakers without AirPlay can be ticked under **Sonos (direct)** instead. SpaCast streams to them over your network. Pick a speaker in one list, not both.
+- **SpaCast as an AirPlay speaker:** on an iPhone, iPad or Mac, pick **SpaCast** in the AirPlay menu to play to the spa speakers (shairport-sync). SpaCast's own music pauses while you do.
+- **Built-in output:** choose the 3.5 mm jack, **HDMI (the TV's speakers)** or a USB sound card in **Speakers** or **Admin → Music output**. Videos stay silent either way. On HDMI, SpaCast music, Spotify and AirPlay take turns rather than mixing.
 
 ## 5. Google Drive drop folder
 

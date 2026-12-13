@@ -176,10 +176,10 @@ PUBLIC_PATHS = {"/", "/api/login", "/api/logout", "/api/me", "/api/setup"}
 # Paths only admins may use.
 ADMIN_PREFIXES = (
     "/api/system", "/api/users", "/api/remote", "/api/drive", "/api/backup", "/api/restore",
-    "/api/wifi", "/api/spotify", "/api/outputs",
+    "/api/wifi", "/api/spotify", "/api/outputs", "/api/airplay",
 )
 # ...except these reads, which the player pages need.
-MEMBER_READS = {"/api/outputs", "/api/spotify"}
+MEMBER_READS = {"/api/outputs", "/api/spotify", "/api/airplay"}
 
 
 def allowed(user: dict | None, method: str, path: str) -> bool:

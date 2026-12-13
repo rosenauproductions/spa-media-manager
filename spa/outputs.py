@@ -1,6 +1,6 @@
 """Keeps the chosen primary speakers in step with the music player.
 
-Settings["outputs"] = {"jack": bool, "sonos": [speaker uids]}.
+Settings["outputs"] = {"jack": bool, "sonos": [speaker uids], "airplay": [OwnTone output ids]}.
 When music starts, the chosen Sonos speakers are told to play the stream; when it stops, they stop.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ import logging
 import threading
 import time
 
-from . import config, music, sonos
+from . import airplay, config, music, sonos
 
 log = logging.getLogger("spa.outputs")
 
@@ -20,18 +20,21 @@ class OutputManager:
         self.last_state = None
         self.last_targets: tuple = ()
         self.last_error = ""
+        self.last_airplay: tuple = ()
         self._wake = threading.Event()
 
     def poke(self) -> None:
         """Re-apply now (called after settings change)."""
         self.last_targets = ("__changed__",)
+        self.last_airplay = ("__changed__",)
         self._wake.set()
 
     def apply_once(self) -> None:
         out = config.load_settings()["outputs"]
         jack = bool(out.get("jack", True))
         targets = tuple(out.get("sonos") or [])
-        if not jack and not targets:
+        ap = tuple(sorted(out.get("airplay") or []))
+        if not jack and not targets and not ap:
             jack = True  # never leave music with nowhere to go
         st = music.status()
         names = {o["name"]: o["enabled"] for o in st["outputs"]}
@@ -39,6 +42,9 @@ class OutputManager:
             music.set_output(music.JACK_OUTPUT, jack)
         if music.SONOS_OUTPUT in names and names[music.SONOS_OUTPUT] != bool(targets):
             music.set_output(music.SONOS_OUTPUT, bool(targets))
+        if music.AIRPLAY_OUTPUT in names and names[music.AIRPLAY_OUTPUT] != bool(ap):
+            music.set_output(music.AIRPLAY_OUTPUT, bool(ap))
+        self._sync_airplay(ap, st["state"] == "play")
 
         playing = st["state"] == "play"
         changed = targets != self.last_targets
@@ -63,6 +69,20 @@ class OutputManager:
                     pass
         self.last_state = st["state"]
         self.last_targets = targets
+
+    def _sync_airplay(self, ap: tuple, playing: bool) -> None:
+        if not ap and not self.last_airplay:
+            return
+        try:
+            if ap != self.last_airplay:
+                airplay.select(list(ap))
+                if not ap:
+                    airplay.stop()
+            if ap and playing:
+                airplay.start_pipe()
+            self.last_airplay = ap
+        except airplay.AirPlayError as e:
+            self.last_error = f"AirPlay: {e}"
 
     def run(self) -> None:
         while True:
