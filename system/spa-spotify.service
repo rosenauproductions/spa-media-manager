@@ -1,0 +1,14 @@
+[Unit]
+Description=SpaCast Spotify (go-librespot: Spotify Connect + local control)
+After=sound.target avahi-daemon.service network.target
+Wants=avahi-daemon.service
+
+[Service]
+User=@USER@
+SupplementaryGroups=audio
+ExecStart=/usr/local/bin/go-librespot -config_dir @DATA@/spotify
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

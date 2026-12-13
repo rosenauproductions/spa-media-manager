@@ -225,7 +225,96 @@ VIEWS.music = (v) => {
     if (key !== lastSong) { lastSong = key; loadQueue(); }
   };
   VIEWS.music.update(); loadQueue();
+  spotifyCard(v);
 };
+
+// ---------------- Spotify (on the Music page) ----------------
+async function spotifyCard(v) {
+  const meta = await api("/api/spotify").catch(() => null);
+  if (!meta || (!meta.active && !isAdmin())) return;
+  const card = h("div", { class: "card spot" });
+  v.insertBefore(card, v.children[1] || null);
+  if (!meta.links_supported) {
+    card.append(h("h2", {}, "Spotify"), h("p", { class: "small muted" },
+      `In the Spotify app, tap the speaker icon and choose “${meta.name}”. Update SpaCast to play Spotify links from here.`));
+    return;
+  }
+  const linkIn = h("input", { type: "url", placeholder: "Paste a Spotify link (playlist, album, song…)" });
+  const shuf = h("input", { type: "checkbox", checked: true });
+  const now = h("div"), auth = h("div"), notice = h("div"), saved = h("ul", { class: "list" }), mine = h("div");
+  const vol = h("input", { type: "range", min: 0, max: 100 });
+  vol.addEventListener("change", () => api("/api/music/spotify/volume", { body: { volume: +vol.value } }));
+  const sp = (action) => api("/api/music/spotify/" + action, { body: {} }).then(refresh).catch((e) => toast(e.message, true));
+  async function playLink(link, shuffle) {
+    const r = await api("/api/music/spotify/play", { body: { link, shuffle } }).catch((e) => { toast(e.message, true); return null; });
+    if (r && r.ok) toast("Playing on SpaCast");
+    else if (r && r.fallback) toast(`Spotify didn't start (${r.error}). Playing ${r.fallback} instead.`, true);
+    setTimeout(refresh, 1500);
+  }
+  card.append(h("div", { class: "row" }, h("h2", { class: "grow", style: "margin:0" }, "Spotify")),
+    notice, auth, now,
+    h("div", { class: "row", style: "margin-top:10px" }, h("div", { class: "grow" }, linkIn),
+      h("label", { class: "row small" }, shuf, "Shuffle"),
+      btn("Play", () => linkIn.value && playLink(linkIn.value, shuf.checked), "primary"),
+      btn("Save", async () => { if (!linkIn.value) return;
+        await act(() => api("/api/music/spotify/links", { body: { link: linkIn.value } }), "Saved"); linkIn.value = ""; refresh(); })),
+    h("h3", {}, "Saved"), saved,
+    h("div", { class: "row", style: "margin-top:8px" }, btn("Show my Spotify playlists", async () => {
+      mine.innerHTML = "Loading…";
+      const pls = await api("/api/music/spotify/playlists").catch((e) => { mine.textContent = e.message; return null; });
+      if (!pls) return;
+      mine.innerHTML = "";
+      mine.append(h("ul", { class: "list" }, pls.map((p) => h("li", {},
+        p.image ? h("img", { src: p.image, alt: "", class: "spot-art sm" }) : null,
+        h("div", { class: "t" }, h("b", {}, p.name), h("div", { class: "small muted" }, [p.owner, p.count != null ? `${p.count} songs` : ""].filter(Boolean).join(" · "))),
+        btn("▶", () => playLink(p.uri, shuf.checked), "sm"),
+        btn("☆ Save", async () => { await act(() => api("/api/music/spotify/links", { body: { link: p.uri, name: p.name } }), "Saved"); refresh(); }, "sm")))));
+    }, "sm")), mine);
+
+  let lastLinks = "";
+  async function refresh() {
+    const s = await api("/api/music/spotify").catch(() => null);
+    if (!s || !card.isConnected) return;
+    notice.innerHTML = "";
+    const fb = s.watch && s.watch.last_fallback;
+    if (fb && Date.now() / 1000 - fb.at < 3600)
+      notice.append(h("div", { class: "notice warn" }, `${new Date(fb.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}: ${fb.reason}. `,
+        fb.started ? `Switched to ${fb.started}.` : "Local music didn't start (fallback is off or the library is empty)."));
+    auth.innerHTML = "";
+    if (!s.available) auth.append(h("p", { class: "small bad" }, "Spotify isn't running on SpaCast right now. " + (isAdmin() ? "Turn it on in Speakers." : "")));
+    else if (!s.signed_in) {
+      const a = s.auth;
+      auth.append(h("div", { class: "notice warn" },
+        h("b", {}, "Sign SpaCast in to Spotify (once): "),
+        a ? h("span", {}, "open ", h("a", { href: a.url, target: "_blank", rel: "noopener" }, "spotify.com/pair"), " on your phone or computer and enter ",
+          h("b", { class: "pair-code" }, a.code), ". Google, Apple and Facebook logins all work.")
+          : "waiting for a code from Spotify… (needs internet)"));
+    }
+    now.innerHTML = "";
+    if (s.signed_in) {
+      const t = s.track;
+      now.append(h("div", { class: "now-card" },
+        t && t.cover ? h("img", { src: t.cover, alt: "", class: "spot-art" }) : h("div", { class: "art" }, "♫"),
+        h("div", { class: "meta" }, h("b", {}, t ? t.name : "Nothing playing on Spotify"),
+          h("div", { class: "muted" }, t ? [t.artists, s.context].filter(Boolean).join(" · ") : `Signed in as ${s.user}`),
+          t ? h("span", { class: "small muted" }, `${fmtTime(t.position)} / ${fmtTime(t.duration)}`) : null)),
+        t ? h("div", { class: "controls" }, btn("⏮", () => sp("prev")), btn(s.playing ? "⏸" : "▶", () => sp(s.playing ? "pause" : "resume"), "big"), btn("⏭", () => sp("next"))) : null,
+        t ? h("div", { class: "row" }, h("span", {}, "🔈"), h("div", { class: "grow" }, vol), h("span", {}, "🔊")) : null);
+      if (document.activeElement !== vol) vol.value = s.volume;
+    }
+    const key = JSON.stringify(s.links);
+    if (key !== lastLinks) {
+      lastLinks = key; saved.innerHTML = "";
+      if (!s.links.length) saved.append(h("li", { class: "muted small" }, "Paste a link above and tap Save to keep it here."));
+      for (const l of s.links) saved.append(h("li", {},
+        h("div", { class: "t", style: "cursor:pointer", onclick: () => playLink(l.uri, shuf.checked) }, h("b", {}, l.name), h("div", { class: "small muted" }, l.kind)),
+        btn("▶", () => playLink(l.uri, shuf.checked), "sm"),
+        btn("✕", async () => { await api("/api/music/spotify/unlink", { body: { uri: l.uri } }); refresh(); }, "sm")));
+    }
+  }
+  await refresh();
+  const timer = setInterval(() => (card.isConnected ? refresh() : clearInterval(timer)), 4000);
+}
 
 VIEWS.library = async (v) => {
   let items = [], selected = new Set(), filter = "";
@@ -702,13 +791,25 @@ VIEWS.speakers = async (v) => {
     isAdmin() ? null : h("p", { class: "small muted" }, "Only admins can change the primary speakers.")));
   if (spot) {
     const nameIn = h("input", { type: "text", value: spot.name });
+    const fbOn = h("input", { type: "checkbox", checked: spot.fallback.enabled, disabled: !isAdmin() });
+    const fbSrc = h("select", { disabled: !isAdmin() }, h("option", { value: "queue" }, "Resume SpaCast's music queue (or the whole library)"),
+      h("option", { value: "library" }, "The whole music library, shuffled"));
+    const mpl = await api("/api/music/playlists").catch(() => []);
+    for (const p of mpl) fbSrc.append(h("option", { value: "playlist:" + p.name }, `Playlist: ${p.name}`));
+    fbSrc.value = spot.fallback.source;
+    const saveFb = () => act(() => api("/api/spotify", { body: { fallback: { enabled: fbOn.checked, source: fbSrc.value } } }), "Saved");
+    fbOn.onchange = saveFb; fbSrc.onchange = saveFb;
     v.append(h("div", { class: "card" }, h("h2", {}, "Spotify"),
       h("p", {}, spot.active ? h("span", { class: "pill on" }, "On") : h("span", { class: "pill off" }, "Off"),
-        ` In the Spotify app, tap the speaker icon and choose “${spot.name}”. Needs Spotify Premium. It plays through the built-in output and pauses SpaCast music.`),
+        ` In the Spotify app, tap the speaker icon and choose “${spot.name}”, or paste a Spotify link on the Music page. Needs Spotify Premium. It plays through the built-in output and takes turns with SpaCast music.`),
       h("p", { class: "small muted" }, "To play Spotify on Sonos, pick the Sonos speaker in Spotify directly: Sonos has Spotify built in."),
+      spot.links_supported ? h("div", {}, h("h3", {}, "If Spotify fails"),
+        h("label", { class: "row" }, fbOn, "Play local music automatically when Spotify stops, loses internet or gets signed out"),
+        field("Play instead", fbSrc)) : null,
       isAdmin() ? h("div", { class: "row" }, h("div", { class: "grow" }, nameIn),
         btn("Rename", () => act(() => api("/api/spotify", { body: { name: nameIn.value } }), "Renamed"), "sm"),
-        btn(spot.active ? "Turn off" : "Turn on", async () => { await act(() => api("/api/spotify", { body: { enabled: !spot.active } })); v.innerHTML = ""; VIEWS.speakers(v); }, "sm")) : null));
+        btn(spot.active ? "Turn off" : "Turn on", async () => { await act(() => api("/api/spotify", { body: { enabled: !spot.active } })); v.innerHTML = ""; VIEWS.speakers(v); }, "sm"),
+        spot.links_supported ? btn("Sign out of Spotify", async () => { if (await confirmBox("Sign SpaCast out of Spotify?")) { await act(() => api("/api/spotify", { body: { signout: true } }), "Signed out"); } }, "sm danger") : null) : null));
   }
   async function loadAirplay() {
     apList.innerHTML = ""; apList.append(h("li", { class: "muted" }, "Looking for AirPlay speakers…"));
@@ -960,7 +1061,7 @@ VIEWS.admin = async (v) => {
 
   if (sub === "logs") {
     const pre = h("pre", { class: "log" }, "Pick a service");
-    const sel = h("select", {}, ["spa-web", "spa-player", "mpd", "raspotify", "spa-update", "spa-hotspot"].map((s) => h("option", { value: s }, s)));
+    const sel = h("select", {}, ["spa-web", "spa-player", "mpd", "spa-spotify", "raspotify", "spa-update", "spa-hotspot"].map((s) => h("option", { value: s }, s)));
     const load = async () => { pre.textContent = "Loading…"; const r = await api("/api/system/logs?service=" + sel.value).catch((e) => ({ log: e.message })); pre.textContent = r.log; pre.scrollTop = 1e9; };
     sel.onchange = load;
     v.append(h("div", { class: "card" }, h("div", { class: "row" }, sel, btn("Refresh", load, "sm")), pre)); load();

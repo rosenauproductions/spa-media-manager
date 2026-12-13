@@ -66,7 +66,13 @@ The TV briefly shows how to reach the admin page whenever the network changes. I
 
 ## 4. Spotify, YouTube and Sonos
 
-- **Spotify:** in the Spotify app, tap the speaker icon and choose **SpaCast**. This needs **Spotify Premium**. It plays through the 3.5 mm jack and pauses SpaCast music. To use Spotify on Sonos, pick the Sonos speaker in Spotify directly.
+- **Spotify** (needs **Spotify Premium**):
+  - **Sign in once:** on the Music page, SpaCast shows a short code. Enter it at spotify.com/pair on your phone or computer (Google, Apple and Facebook logins work). SpaCast never sees your password.
+  - **Paste a link:** paste any Spotify playlist, album or song link on the Music page and tap Play, or Save it for one-tap play later. "Show my Spotify playlists" lists your account's playlists.
+  - **From your phone:** in the Spotify app, tap the speaker icon and choose **SpaCast**.
+  - Spotify and SpaCast music take turns: starting one pauses the other.
+  - **If Spotify fails** (internet down, signed out, or it stops), local music starts automatically. Choose what plays in **Speakers → Spotify**.
+  - Spotify plays through the built-in output. To use Spotify on Sonos, pick the Sonos speaker in Spotify directly.
 - **YouTube audio:** paste a link in Library. The audio is saved to the `YouTube` folder. It occasionally breaks when YouTube changes things, and **Update** refreshes the downloader (yt-dlp). For personal use; downloading is against YouTube's terms.
 - **AirPlay speakers (including Sonos):** tick them under **Speakers → AirPlay speakers**. SpaCast sends the music through [OwnTone](https://owntone.github.io/owntone-server/), a couple of seconds behind the built-in output. HomePods, AirPlay TVs and any other AirPlay 2 speaker work the same way.
 - **Sonos (direct):** older Sonos speakers without AirPlay can be ticked under **Sonos (direct)** instead. SpaCast streams to them over your network. Pick a speaker in one list, not both.

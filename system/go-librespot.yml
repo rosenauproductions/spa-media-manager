@@ -1,0 +1,16 @@
+# Written once by SpaCast's installer (edit freely; it isn't overwritten).
+device_name: "@NAME@"
+device_type: speaker
+audio_backend: alsa
+audio_device: spa_out
+bitrate: 320
+volume_steps: 100
+initial_volume: 80
+zeroconf_enabled: true      # phones on the Wi-Fi see SpaCast as a Spotify speaker
+zeroconf_backend: avahi
+credentials:
+  type: device_auth         # sign in once with a code at spotify.com/pair (Google login works)
+server:
+  enabled: true
+  address: localhost        # only SpaCast itself can control it
+  port: 3678

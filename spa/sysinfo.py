@@ -222,5 +222,5 @@ def health() -> dict:
         "throttled": f"0x{t:x}" if t is not None else None,
         "throttled_now": now, "throttled_since_boot": past,
         "uptime_s": int(float(up[0])) if up else None,
-        "services": {n: service_active(n) for n in ("spa-web", "spa-player", "mpd", "raspotify", "owntone", "spa-remote")},
+        "services": {n: service_active(n) for n in ("spa-web", "spa-player", "mpd", "spa-spotify" if os.path.exists("/usr/local/bin/go-librespot") else "raspotify", "owntone", "spa-remote")},
     }

@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, sysinfo, youtube
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -31,6 +31,7 @@ async def lifespan(_app):
     if os.environ.get("SPA_NO_BACKGROUND") != "1":
         output_manager.start()
         drive.start()
+        spotify.watcher.start()
     yield
 
 
@@ -333,12 +334,20 @@ def yt_play(url: str = Body(..., embed=True)):
     return {"ok": True}
 
 
-# ---------------- Spotify Connect (raspotify) ----------------
+# ---------------- Spotify ----------------
+def _spotify_service() -> str:
+    return "spa-spotify" if os.path.exists("/usr/local/bin/go-librespot") else "raspotify"
+
+
 @app.get("/api/spotify")
 def spotify_status():
+    svc = _spotify_service()
     return {
-        "active": sysinfo.service_active("raspotify"),
+        "active": sysinfo.service_active(svc),
+        "service": svc,
+        "links_supported": svc == "spa-spotify",
         "name": config.load_settings().get("spotify_name", "SpaCast"),
+        "fallback": spotify.fallback_settings(),
     }
 
 
@@ -354,7 +363,67 @@ def spotify_set(body: dict = Body(...)):
         r = sysinfo.admin("spotify", "on" if body["enabled"] else "off")
         if not r["ok"]:
             bad(r["output"] or "Could not change Spotify")
+    if "fallback" in body:
+        fb = body["fallback"] or {}
+        src = str(fb.get("source", "queue"))
+        if src not in ("queue", "library") and not src.startswith("playlist:"):
+            bad("Pick what to play instead")
+        config.save_settings({"spotify_fallback": {"enabled": bool(fb.get("enabled", True)), "source": src}})
+    if body.get("signout"):
+        r = sysinfo.admin("spotify-signout")
+        if not r["ok"]:
+            bad(r["output"] or "Could not sign out")
     return spotify_status()
+
+
+# Playing Spotify is for everyone signed in (members too), so it lives under /api/music.
+@app.get("/api/music/spotify")
+def spotify_view():
+    return spotify.view()
+
+
+@app.post("/api/music/spotify/play")
+def spotify_play(body: dict = Body(...)):
+    try:
+        uri = spotify.parse_link(body.get("link") or body.get("uri") or "")
+    except spotify.SpotifyError as e:
+        bad(str(e))
+    try:
+        spotify.play(uri, shuffle=bool(body.get("shuffle")))
+        return {"ok": True, "uri": uri}
+    except spotify.SpotifyError as e:
+        fb = spotify.fallback_settings()
+        if body.get("fallback", True) and fb.get("enabled", True):
+            try:
+                what = spotify.start_local_music(fb.get("source") or "queue")
+                return {"ok": False, "fallback": what, "error": str(e)}
+            except music.MusicError:
+                pass
+        bad(str(e))
+
+
+@app.post("/api/music/spotify/{action}")
+def spotify_action(action: str, body: dict = Body(default={})):
+    try:
+        if action == "volume":
+            spotify.set_volume(int(body.get("volume", 50)))
+        elif action == "links":
+            return spotify.save_link(body.get("link", ""), body.get("name", ""))
+        elif action == "unlink":
+            spotify.delete_link(body.get("uri", ""))
+        else:
+            spotify.command(action)
+    except spotify.SpotifyError as e:
+        bad(str(e))
+    return {"ok": True}
+
+
+@app.get("/api/music/spotify/playlists")
+def spotify_playlists():
+    try:
+        return spotify.my_playlists()
+    except spotify.SpotifyError as e:
+        bad(str(e))
 
 
 # ---------------- speakers: jack + Sonos ----------------
@@ -819,7 +888,7 @@ def system_info():
         "audio_cards": sysinfo.audio_cards(),
         "audio_card": sysinfo.current_audio_card(),
         "local_login": s.get("local_login", True),
-        "services": {n: sysinfo.service_active(n) for n in ("spa-player", "mpd", "raspotify")},
+        "services": {n: sysinfo.service_active(n) for n in ("spa-player", "mpd", _spotify_service())},
     }
 
 
@@ -866,7 +935,7 @@ def system_action(action: str, body: dict = Body(default={})):
 
 @app.get("/api/system/logs")
 def system_logs(service: str = "spa-web"):
-    if service not in ("spa-web", "spa-player", "mpd", "raspotify", "spa-update", "spa-hotspot"):
+    if service not in ("spa-web", "spa-player", "mpd", "raspotify", "spa-spotify", "spa-update", "spa-hotspot"):
         bad("Unknown service")
     r = subprocess.run(["journalctl", "-u", service, "-n", "200", "--no-pager", "-o", "short"],
                        capture_output=True, text=True, timeout=10)

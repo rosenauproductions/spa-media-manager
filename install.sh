@@ -42,10 +42,49 @@ if ! command -v cloudflared >/dev/null; then
   fi
 fi
 
-# Spotify Connect via raspotify (librespot). Optional: SPA_SPOTIFY=0 to skip.
-if [ "${SPA_SPOTIFY:-1}" = 1 ] && ! dpkg -s raspotify >/dev/null 2>&1; then
-  say "Installing raspotify (Spotify Connect, needs Spotify Premium)"
-  curl -fsSL https://dtcooper.github.io/raspotify/install.sh | sh || echo "raspotify install failed; Spotify will be unavailable."
+# Spotify via go-librespot: Spotify Connect plus a local API, so SpaCast can start a playlist
+# from a pasted link and fall back to local music. Needs Spotify Premium. SPA_SPOTIFY=0 to skip.
+if [ "${SPA_SPOTIFY:-1}" = 1 ]; then
+  for pkgs in "libogg0 libvorbis0a libvorbisfile3 libflac14 libmpg123-0t64 libasound2t64" \
+              "libogg0 libvorbis0a libvorbisfile3 libflac12 libmpg123-0 libasound2"; do
+    DEBIAN_FRONTEND=noninteractive apt-get install -y $pkgs >/dev/null 2>&1 && break
+  done
+  want_glr=0
+  [ -x /usr/local/bin/go-librespot ] || want_glr=1
+  [ "$MODE" = update ] && [ ! -f /usr/local/lib/go-librespot.version ] && want_glr=1
+  if [ "$want_glr" = 1 ] || [ "${SPA_SPOTIFY_REFRESH:-0}" = 1 ]; then
+    say "Installing go-librespot (Spotify)"
+    case "$(uname -m)" in aarch64|arm64) a="arm64" ;; armv7l|armv6l) a="arm" ;; x86_64) a="x86_64|amd64" ;; *) a="$(uname -m)" ;; esac
+    rel=$(curl -fsSL https://api.github.com/repos/devgianlu/go-librespot/releases/latest || true)
+    url=$(printf '%s' "$rel" | A="$a" python3 -c '
+import json, os, re, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit()
+arch = re.compile(os.environ["A"])
+for x in d.get("assets", []):
+    n = x["name"].lower()
+    if "linux" in n and arch.search(n) and n.endswith((".tar.gz", ".tgz")):
+        print(x["browser_download_url"]); break' || true)
+    tag=$(printf '%s' "$rel" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("tag_name",""))
+except Exception: pass' || true)
+    tmp=$(mktemp -d)
+    if [ -n "$url" ] && curl -fsSL -o "$tmp/glr.tgz" "$url" && tar -xzf "$tmp/glr.tgz" -C "$tmp" \
+        && bin=$(find "$tmp" -type f -name go-librespot | head -1) && [ -n "$bin" ]; then
+      install -m 0755 "$bin" /usr/local/bin/go-librespot
+      echo "$tag" > /usr/local/lib/go-librespot.version
+      echo "go-librespot $tag installed"
+    else
+      echo "Could not download go-librespot; Spotify will use raspotify (phone only) if it's installed."
+    fi
+    rm -rf "$tmp"
+  fi
+  if [ ! -x /usr/local/bin/go-librespot ] && ! dpkg -s raspotify >/dev/null 2>&1; then
+    say "Installing raspotify (Spotify Connect fallback)"
+    curl -fsSL https://dtcooper.github.io/raspotify/install.sh | sh || echo "raspotify install failed; Spotify will be unavailable."
+  fi
 fi
 
 # AirPlay out (OwnTone: plays SpaCast music to Sonos/HomePod/AirPlay speakers). SPA_AIRPLAY=0 to skip.
@@ -143,7 +182,20 @@ systemctl enable mpd.service >/dev/null 2>&1
 systemctl restart mpd.service
 
 # Spotify settings
-if [ -f /etc/raspotify/conf ]; then
+SPOT_DIR="$SPA_DATA/spotify"
+if [ -x /usr/local/bin/go-librespot ]; then
+  mkdir -p "$SPOT_DIR"
+  name=$(python3 -c "import json;print(json.load(open('$SPA_DATA/settings.json')).get('spotify_name','SpaCast'))" 2>/dev/null || echo SpaCast)
+  [ -f "$SPOT_DIR/config.yml" ] || sed "s/@NAME@/$name/" "$APP/system/go-librespot.yml" > "$SPOT_DIR/config.yml"
+  chown -R "$SPA_USER:$SPA_USER" "$SPOT_DIR"; chmod 700 "$SPOT_DIR"
+  render "$APP/system/spa-spotify.service" /etc/systemd/system/spa-spotify.service
+  systemctl daemon-reload
+  # One Spotify speaker only: go-librespot replaces raspotify.
+  systemctl disable --now raspotify >/dev/null 2>&1 || true
+  if [ ! -f "$SPA_DATA/state/spotify-off" ]; then
+    systemctl enable spa-spotify.service >/dev/null 2>&1; systemctl restart spa-spotify.service || true
+  fi
+elif [ -f /etc/raspotify/conf ]; then
   sed -i -e '/^#\?LIBRESPOT_BACKEND=/d' -e '/^#\?LIBRESPOT_DEVICE=/d' -e '/^#\?LIBRESPOT_ONEVENT=/d' \
          -e '/^#\?LIBRESPOT_BITRATE=/d' /etc/raspotify/conf
   grep -q '^LIBRESPOT_NAME=' /etc/raspotify/conf || echo 'LIBRESPOT_NAME="SpaCast"' >> /etc/raspotify/conf

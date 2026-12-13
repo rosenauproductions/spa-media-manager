@@ -27,21 +27,38 @@ case "$cmd" in
     amixer -q -c "$1" sset PCM 100% unmute 2>/dev/null || amixer -q -c "$1" sset Master 100% unmute 2>/dev/null || true
     systemctl restart mpd.service
     systemctl is-enabled --quiet raspotify 2>/dev/null && systemctl restart raspotify
+    systemctl is-enabled --quiet spa-spotify 2>/dev/null && systemctl restart spa-spotify
     systemctl is-enabled --quiet shairport-sync 2>/dev/null && systemctl restart shairport-sync
     echo "Music now plays through $1" ;;
   spotify)
+    if [ -x /usr/local/bin/go-librespot ]; then svc=spa-spotify; else svc=raspotify; fi
     case ${1:-} in
-      on)  systemctl enable --now raspotify >/dev/null 2>&1 || die "Spotify (raspotify) is not installed"; echo "Spotify Connect on" ;;
-      off) systemctl disable --now raspotify >/dev/null 2>&1; echo "Spotify Connect off" ;;
+      on)  rm -f "$SPA_DATA/state/spotify-off"
+           systemctl enable --now $svc >/dev/null 2>&1 || die "Spotify is not installed"; echo "Spotify on" ;;
+      off) touch "$SPA_DATA/state/spotify-off"
+           systemctl disable --now $svc >/dev/null 2>&1; echo "Spotify off" ;;
       *) die "on or off" ;;
     esac ;;
   spotify-name)
     [[ ${1:-} =~ ^[A-Za-z0-9\ _.-]{1,30}$ ]] || die "Use letters, numbers, spaces, . _ - (max 30)"
-    [ -f /etc/raspotify/conf ] || die "Spotify (raspotify) is not installed"
-    sed -i '/^#\?LIBRESPOT_NAME=/d' /etc/raspotify/conf
-    echo "LIBRESPOT_NAME=\"$1\"" >> /etc/raspotify/conf
-    systemctl is-active --quiet raspotify && systemctl restart raspotify
+    if [ -x /usr/local/bin/go-librespot ]; then
+      f="$SPA_DATA/spotify/config.yml"
+      [ -f "$f" ] || die "Spotify is not set up yet"
+      sed -i "s/^device_name:.*/device_name: \"$1\"/" "$f"
+      systemctl is-active --quiet spa-spotify && systemctl restart spa-spotify
+    else
+      [ -f /etc/raspotify/conf ] || die "Spotify is not installed"
+      sed -i '/^#\?LIBRESPOT_NAME=/d' /etc/raspotify/conf
+      echo "LIBRESPOT_NAME=\"$1\"" >> /etc/raspotify/conf
+      systemctl is-active --quiet raspotify && systemctl restart raspotify
+    fi
     echo "Spotify speaker name is now $1" ;;
+  spotify-signout)
+    [ -x /usr/local/bin/go-librespot ] || die "Not available with raspotify"
+    systemctl stop spa-spotify
+    rm -f "$SPA_DATA/spotify/state.json"
+    systemctl start spa-spotify
+    echo "Signed out of Spotify" ;;
   hotspot)
     case ${1:-} in
       start) /usr/local/sbin/spa-hotspot start ;;
