@@ -443,7 +443,85 @@ VIEWS.library = async (v) => {
   async function load() { items = await api("/api/music/library").catch(() => []); draw(); }
   api("/api/music/playlists").then((pls) => pls.forEach((p) => ytAdd.append(h("option", { value: p.name }, "Add to: " + p.name)))).catch(() => {});
   load(); loadJobs();
+  artworkCard(v);
 };
+
+// ---------------- album artwork ----------------
+async function artworkCard(v) {
+  const card = h("div", { class: "card" });
+  v.append(card);
+  const list = h("div", { class: "art-grid" });
+  const jobLine = h("div");
+  let open = false;
+  const online = h("input", { type: "checkbox", onchange: () => api("/api/music/artwork/settings", { method: "PUT", body: { online: online.checked } }) });
+  card.append(h("div", { class: "row" }, h("h2", { class: "grow", style: "margin:0" }, "Album artwork"),
+    btn("Show albums", async (e) => { open = !open; e.target.textContent = open ? "Hide albums" : "Show albums"; open ? draw() : (list.innerHTML = ""); }, "sm")),
+    h("p", { class: "small muted" }, "Covers show on the TV's CD animation. Your own artwork always comes first (a picture in the album's folder, then art inside the song files). Only albums with none get a cover found online (Apple Music, MusicBrainz). Wrong match? Tap Change to pick another, or Remove. Your music files are never changed."),
+    h("label", { class: "row small" }, online, "Look up a missing cover automatically when a song plays"),
+    h("div", { class: "row", style: "margin:8px 0" }, btn("Fill in all missing covers", async () => {
+      await act(() => api("/api/music/artwork/auto", { body: {} }), "Looking for covers…"); poll(); }, "primary")),
+    jobLine, list);
+  const imgUrl = (a) => `/api/music/artwork/image?folder=${encodeURIComponent(a.folder)}&file=${encodeURIComponent(a.first)}&t=${Date.now()}`;
+  async function draw() {
+    const r = await api("/api/music/artwork").catch((e) => { toast(e.message, true); return null; });
+    if (!r) return;
+    online.checked = r.online;
+    showJob(r.job);
+    if (!open) return;
+    list.innerHTML = "";
+    const missing = r.albums.filter((a) => !a.cover).length;
+    list.append(h("div", { class: "small muted", style: "grid-column:1/-1" }, `${r.albums.length} albums · ${missing} without a cover`));
+    for (const a of r.albums) {
+      const tag = a.cover === "spacast" ? (a.added_by === "auto" ? "found by SpaCast" : a.added_by === "uploaded" ? "uploaded by you" : "picked by you")
+        : a.cover === "embedded" ? "local: in the song files" : a.cover === "folder" ? "local: from the folder" : a.locked_local ? "no cover (local only)" : "no cover";
+      list.append(h("div", { class: "art-item" + (a.cover ? "" : " missing") },
+        a.cover ? h("img", { src: imgUrl(a), alt: "", loading: "lazy" }) : h("div", { class: "art-none" }, "♫"),
+        h("div", { class: "small" }, h("b", {}, a.album), h("div", { class: "muted" }, a.artist), h("div", { class: "muted" }, `${a.tracks} songs · ${tag}`)),
+        h("div", { class: "row" }, btn(a.cover ? "Change" : "Find", () => finder(a), "sm" + (a.cover ? "" : " primary")),
+          a.found ? btn(a.local ? "Use local artwork" : "Remove", async () => { await act(() => api("/api/music/artwork/undo", { body: { folder: a.folder } }), a.local ? "Using the album's own artwork" : "Removed"); draw(); }, "sm") : null)));
+    }
+  }
+  function showJob(j) {
+    jobLine.innerHTML = "";
+    if (!j || !j.status) return;
+    jobLine.append(h("div", { class: "notice " + (j.status === "running" ? "warn" : "good") },
+      j.status === "running" ? `Finding covers… ${j.done || 0} of ${j.total ?? "?"} ${j.current ? "· " + j.current : ""}`
+        : `Done: ${j.saved} cover(s) added, ${j.skipped} not found or not a close match (use Find on those).`));
+  }
+  async function poll() {
+    const r = await api("/api/music/artwork").catch(() => null);
+    if (!r || !card.isConnected) return;
+    showJob(r.job);
+    if (r.job.status === "running") setTimeout(poll, 2500); else draw();
+  }
+  function finder(a) {
+    const artist = h("input", { type: "text", value: a.artist }), album = h("input", { type: "text", value: a.album });
+    const results = h("div", { class: "art-results" });
+    const search = async () => {
+      results.innerHTML = "Searching…";
+      const c = await api("/api/music/artwork/search", { body: { artist: artist.value, album: album.value } }).catch((e) => { results.textContent = e.message; return null; });
+      if (!c) return;
+      results.innerHTML = c.length ? "" : "Nothing found. Try shorter names, or upload a picture.";
+      for (const x of c) results.append(h("button", { class: "art-pick", title: `${x.album} – ${x.artist} (${x.source})`, onclick: async () => {
+        await act(() => api("/api/music/artwork/use", { body: { folder: a.folder, url: x.url, first: a.first } }), "Cover saved"); closeIt(); draw(); } },
+        h("img", { src: x.thumb, alt: "", loading: "lazy", onerror: (e) => e.target.closest("button").remove() }),
+        h("div", { class: "small" }, h("b", {}, x.album), h("div", { class: "muted" }, `${x.artist} · ${x.source}`))));
+    };
+    const up = dropZone("Or upload your own picture", "image/*", async (files) => {
+      const fd = new FormData(); fd.append("folder", a.folder); fd.append("first", a.first); fd.append("file", files[0]);
+      const r = await fetch("/api/music/artwork/upload", { method: "POST", body: fd, headers: { "X-Spa": "1" } });
+      if (!r.ok) return toast((await r.json().catch(() => ({}))).detail || "Upload failed", true);
+      toast("Cover saved"); closeIt(); draw();
+    });
+    const closeIt = modal((close) => [h("h2", {}, a.cover ? "Change cover" : "Find a cover"),
+      h("p", { class: "small muted" }, a.folder + (a.local ? " · This album has its own artwork. A cover you pick here will be used instead, until you tap “Use local artwork”." : "")),
+      h("div", { class: "row" }, h("div", { class: "grow" }, field("Artist", artist)), h("div", { class: "grow" }, field("Album", album))),
+      h("div", { class: "row end" }, btn("Search", search, "primary")),
+      results, up, h("div", { class: "row end" }, btn("Close", close))]);
+    search();
+  }
+  draw();
+}
 
 VIEWS.playlists = async (v, open) => {
   v.innerHTML = "";

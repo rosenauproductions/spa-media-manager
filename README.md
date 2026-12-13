@@ -33,7 +33,7 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 | Tab | What it does |
 | --- | --- |
 | **Music** | Now playing, play/pause/skip, volume, shuffle/repeat, the queue. |
-| **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. |
+| **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. **Album artwork**: albums with no art get a cover found online (iTunes / MusicBrainz). The album's own art always comes first; **Change** fixes a wrong match, **Use local artwork** forces the album's own art. Found covers are saved as `cover-spacast.jpg`, so your files are never changed. |
 | **Playlists** | Music playlists: play, shuffle, rename, remove songs. |
 | **Radio** | Internet radio and stream links. Tap to play, or add them to playlists. |
 | **Screen** | Videos and images: upload, download, enable/disable, date windows, per-item times, video playlists, schedules, "play now", skip, blank screen. |

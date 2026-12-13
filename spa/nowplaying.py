@@ -75,30 +75,19 @@ def default_art(size: int = 512) -> Image.Image:
 
 # ---------------- album art ----------------
 def cover_for_file(music_file: str) -> Image.Image | None:
-    """Album art for a local song: an image in its folder, else art embedded in the file."""
-    from . import music
+    """Album art for a local song, local art first (see artwork.best_cover)."""
+    from . import artwork
 
-    if "://" in music_file:
+    if "://" in music_file or "/" not in music_file:
         return None
-    p = config.MUSIC_DIR / music_file
-    folder = p.parent
-    if folder.is_dir():
-        imgs = [f for f in folder.iterdir() if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
-        rank = lambda f: next((i for i, k in enumerate(("cover", "folder", "front", "album")) if k in f.stem.lower()), 9)
-        imgs = [f for f in sorted(imgs, key=rank) if "fanart" not in f.stem.lower() and "logo" not in f.stem.lower()]
-        for f in imgs:
-            try:
-                return Image.open(f).convert("RGB")
-            except Exception:
-                continue
+    found = artwork.best_cover(music_file.rsplit("/", 1)[0], music_file)
+    if not found:
+        return None
     try:
-        with music.mpd() as c:
-            data = c.readpicture(music_file)
-        if data and data.get("binary"):
-            return Image.open(io.BytesIO(data["binary"])).convert("RGB")
+        kind, src = found
+        return Image.open(io.BytesIO(src) if isinstance(src, bytes) else src).convert("RGB")
     except Exception:
-        pass
-    return None
+        return None
 
 
 def cover_from_url(url: str) -> Image.Image | None:
@@ -409,7 +398,12 @@ def load_art(song: dict) -> Image.Image | None:
     if song.get("source") == "spotify":
         return cover_from_url(song.get("art_url") or "")
     if song.get("file"):
-        return cover_for_file(song["file"])
+        art = cover_for_file(song["file"])
+        if art is None and "://" not in song["file"]:
+            from . import artwork
+
+            art = artwork.find_for_song(song["file"])  # once per album, saved as cover.jpg
+        return art
     return None
 
 

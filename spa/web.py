@@ -14,11 +14,11 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -63,7 +63,8 @@ async def auth_gate(request: Request, call_next):
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault("Content-Security-Policy",
-                            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+                            "default-src 'self'; img-src 'self' data: blob: https://*.scdn.co https://*.spotifycdn.com "
+                            "https://*.mzstatic.com https://coverartarchive.org https://*.archive.org; media-src 'self' blob:; "
                             "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
     return resp
 
@@ -201,6 +202,72 @@ async def music_upload(files: list[UploadFile] = File(...)):
     if saved:
         music.update_library()
     return {"saved": saved, "zips": jobs}
+
+
+# ---------------- album artwork ----------------
+@app.get("/api/music/artwork")
+def artwork_list():
+    return {"albums": artwork.albums(), "job": dict(artwork.job),
+            "online": config.load_settings().get("artwork_online", True)}
+
+
+@app.get("/api/music/artwork/image")
+def artwork_image(folder: str, file: str = ""):
+    try:
+        media_tools.inside(config.MUSIC_DIR, folder)
+    except ValueError:
+        bad("Bad folder")
+    found = artwork.best_cover(folder, file or None)
+    if not found:
+        bad("No artwork", 404)
+    kind, src = found
+    if isinstance(src, bytes):
+        return Response(src, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return FileResponse(src, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/music/artwork/search")
+def artwork_search(body: dict = Body(...)):
+    return artwork.candidates(str(body.get("artist", ""))[:120], str(body.get("album", ""))[:120])
+
+
+@app.post("/api/music/artwork/use")
+def artwork_use(body: dict = Body(...)):
+    try:
+        artwork.save_from_url(str(body.get("folder", "")), str(body.get("url", "")), "picked", body.get("first") or None)
+    except Exception as e:
+        bad(f"Couldn't use that cover: {e}")
+    return {"ok": True}
+
+
+@app.post("/api/music/artwork/upload")
+async def artwork_upload(folder: str = Form(...), file: UploadFile = File(...), first: str = Form("")):
+    try:
+        artwork.save_upload(folder, await file.read(), first or None)
+    except Exception as e:
+        bad(f"Couldn't use that picture: {e}")
+    return {"ok": True}
+
+
+@app.post("/api/music/artwork/undo")
+def artwork_undo(body: dict = Body(...)):
+    try:
+        return {"message": artwork.use_local(str(body.get("folder", "")))}
+    except ValueError as e:
+        bad(str(e))
+
+
+@app.post("/api/music/artwork/auto")
+def artwork_auto():
+    if artwork.job.get("status") == "running":
+        bad("Already filling in artwork")
+    return artwork.auto_fill()
+
+
+@app.put("/api/music/artwork/settings")
+def artwork_settings(body: dict = Body(...)):
+    config.save_settings({"artwork_online": bool(body.get("online", True))})
+    return {"online": config.load_settings().get("artwork_online", True)}
 
 
 @app.post("/api/music/delete")
