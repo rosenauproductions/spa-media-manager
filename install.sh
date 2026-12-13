@@ -287,6 +287,23 @@ if [ "${SPA_TRIM:-1}" = 1 ] && [ -n "$CONFIGTXT_T" ]; then
   grep -q '^dtoverlay=disable-bt' "$CONFIGTXT_T" || echo "dtoverlay=disable-bt" >> "$CONFIGTXT_T"
 fi
 
+# ---------------------------------------------------------------- TV profile
+# If the Pi can't read the TV's profile (EDID) over HDMI, Linux treats it as a plain monitor:
+# no HDMI sound and the screen keeps being re-checked. Then use SpaCast's fixed HD TV profile.
+# SPA_TV_PROFILE=0 never does this; Screen settings can switch it either way.
+for c in /sys/class/drm/card*-HDMI-A-1; do
+  [ -d "$c" ] || continue
+  if [ "${SPA_TV_PROFILE:-auto}" = 1 ] || { [ "${SPA_TV_PROFILE:-auto}" = auto ] && [ "$(cat "$c/status" 2>/dev/null)" = connected ] \
+       && { [ "$(wc -c < "$c/edid")" -lt 128 ] || dmesg 2>/dev/null | grep -q 'EDID block 0 .*checksum is invalid'; }; }; then
+    if ! grep -q 'drm.edid_firmware=' /boot/firmware/cmdline.txt /boot/cmdline.txt 2>/dev/null; then
+      say "TV profile"
+      echo "The Pi can't read your TV's profile over HDMI (no HDMI sound, screen re-checks). Using SpaCast's fixed HD TV profile."
+      /usr/local/sbin/spa-admin tv-profile on || true
+      echo "Reboot to use it. (Screen settings → TV profile switches it back.)"
+    fi
+  fi
+done
+
 # ---------------------------------------------------------------- boot splash
 # SpaCast logo from power-on to the player, and no Linux text on the TV.
 CMDLINE=""; for c in /boot/firmware/cmdline.txt /boot/cmdline.txt; do [ -f "$c" ] && { CMDLINE=$c; break; }; done

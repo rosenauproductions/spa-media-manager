@@ -1,0 +1,11 @@
+#!/bin/sh
+# Put SpaCast's fixed TV profile in the initramfs, where the display driver may look for it.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+if [ -f /lib/firmware/edid/spacast.bin ]; then
+  mkdir -p "$DESTDIR/lib/firmware/edid"
+  cp /lib/firmware/edid/spacast.bin "$DESTDIR/lib/firmware/edid/spacast.bin"
+fi
+exit 0

@@ -109,6 +109,22 @@ case "$cmd" in
     [ -f /etc/spacast-trimmed ] && while read -r u; do [ -n "$u" ] && systemctl enable "$u" >/dev/null 2>&1 && echo "on: $u"; done < /etc/spacast-trimmed
     sed -i '/^dtoverlay=disable-bt$/d' /boot/firmware/config.txt 2>/dev/null || true
     rm -f /etc/spacast-trimmed; echo "Done. Reboot to apply. (Run the installer with SPA_TRIM=0 to keep them on.)" ;;
+  tv-profile)
+    # on: use SpaCast's fixed TV profile (EDID) instead of reading it from the TV. off: read it from the TV.
+    C=/boot/firmware/cmdline.txt; [ -f "$C" ] || C=/boot/cmdline.txt
+    case "${1:-}" in
+      on)
+        mkdir -p /lib/firmware/edid
+        "$SPA_APP/.venv/bin/python" -c "import sys; sys.path.insert(0, '$SPA_APP'); from spa import edid; edid.main(['/lib/firmware/edid/spacast.bin'])" || die "couldn't write the profile"
+        install -m 0755 "$SPA_APP/system/initramfs-spacast-edid" /etc/initramfs-tools/hooks/spacast-edid 2>/dev/null || true
+        grep -q 'drm.edid_firmware=' "$C" || sed -i '1 s/$/ drm.edid_firmware=HDMI-A-1:edid\/spacast.bin/' "$C"
+        update-initramfs -u >/dev/null 2>&1 || true
+        echo "Fixed TV profile on. Reboot to use it." ;;
+      off)
+        sed -i '1 s/ drm\.edid_firmware=[^ ]*//' "$C"
+        echo "Reading the profile from the TV again. Reboot to apply." ;;
+      *) die "on or off" ;;
+    esac ;;
   diag)
     # Everything useful for troubleshooting, in one report. Secrets are masked.
     sec() { printf '\n===== %s =====\n' "$1"; }

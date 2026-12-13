@@ -503,7 +503,11 @@ class Player:
         write_state(state="playing", asset=item["id"], name=item["name"], kind=item["kind"])
         limit = seconds if seconds else MAX_VIDEO_SECONDS
         started = time.time()
+        # The picture is re-set up for each video; put the overlays back the moment it's ready.
+        m.wait_event({"playback-restart", "video-reconfig"}, 4)
+        self.overlay_sig = ""
         self.update_overlay(force=True)
+        self.nowplaying.redraw()
         self.stats_base = None
         while True:
             self.announce()

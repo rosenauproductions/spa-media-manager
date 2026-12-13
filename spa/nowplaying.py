@@ -451,6 +451,7 @@ class Overlay:
         self.trigger_mtime = TRIGGER.stat().st_mtime if TRIGGER.exists() else 0
         self.screen = (0, 0, 0.0)
         self.sig = ""
+        self.last_add = None
 
     def _mpv(self, *args):
         m = self.player.mpv
@@ -474,6 +475,14 @@ class Overlay:
             except Exception:
                 pass
             self.shown = False
+
+    def redraw(self) -> None:
+        """Re-show the last frame right away (after a video change)."""
+        if self.shown and self.last_add:
+            try:
+                self._mpv(*self.last_add)
+            except Exception:
+                pass
 
     def start(self, song: dict, s: dict) -> None:
         sw, sh = self.screen_size()
@@ -526,7 +535,8 @@ class Overlay:
         self.flip ^= 1
         f.write_bytes(to_bgra(img))
         x, y = r.position()
-        res = self._mpv("overlay-add", OVERLAY_ID, x, y, str(f), 0, "bgra", img.width, img.height, img.width * 4)
+        self.last_add = ("overlay-add", OVERLAY_ID, x, y, str(f), 0, "bgra", img.width, img.height, img.width * 4)
+        res = self._mpv(*self.last_add)
         self.shown = res.get("error") in (None, "success")
         moving = st["alpha"] < 1 or 0 < st["out"] < 1 or (st["out"] >= 1)
         return 1 / max(2, min(30, float(s["fps"]))) if moving else 0.5

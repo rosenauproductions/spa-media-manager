@@ -1130,6 +1130,31 @@ def system_health():
     return {**sysinfo.health(), "power": power.summary(), "screen": _player_state().get("stats")}
 
 
+@app.get("/api/system/tv-profile")
+def tv_profile_get():
+    from pathlib import Path as _P
+    import glob as _g
+
+    cmd = next((_P(c).read_text() for c in ("/boot/firmware/cmdline.txt", "/boot/cmdline.txt") if _P(c).exists()), "")
+    conn = next(iter(sorted(_g.glob("/sys/class/drm/card*-HDMI-A-1"))), None)
+    raw = b""
+    if conn:
+        try:
+            raw = (_P(conn) / "edid").read_bytes()
+        except OSError:
+            pass
+    from . import edid as _edid
+    return {"fixed": "drm.edid_firmware=" in cmd, "tv_readable": _edid.is_valid(raw) and raw != _edid.build()}
+
+
+@app.put("/api/system/tv-profile")
+def tv_profile_put(body: dict = Body(...)):
+    r = sysinfo.admin("tv-profile", "on" if body.get("fixed") else "off", timeout=240)
+    if not r["ok"]:
+        bad(r["output"] or "Couldn't change the TV profile", 500)
+    return r
+
+
 @app.get("/api/system/diagnostics")
 def system_diagnostics():
     """One text report of logs and health (secrets masked) to send for troubleshooting."""

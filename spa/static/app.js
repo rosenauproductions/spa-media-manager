@@ -322,6 +322,21 @@ async function votesModal() {
 }
 
 // ---------------- Optimize videos for this Pi ----------------
+async function tvProfileCard(v) {
+  if (!isAdmin()) return;
+  const t = await api("/api/system/tv-profile").catch(() => null);
+  if (!t) return;
+  const sel = h("select", {}, h("option", { value: "auto" }, "Read it from the TV (normal)"), h("option", { value: "fixed" }, "SpaCast's fixed HD TV profile"));
+  sel.value = t.fixed ? "fixed" : "auto";
+  sel.onchange = async () => {
+    await act(() => api("/api/system/tv-profile", { method: "PUT", body: { fixed: sel.value === "fixed" } }), "Saved. Reboot (Admin → General) to apply.");
+  };
+  v.append(h("div", { class: "card" }, h("h2", {}, "TV profile"),
+    !t.fixed && !t.tv_readable ? h("div", { class: "notice warn" }, "The Pi can't read your TV's profile over HDMI right now. That turns off HDMI sound and can make the screen blank. Choose the fixed profile below.") : null,
+    field("TV profile", sel),
+    h("p", { class: "small muted" }, "The fixed profile tells the Pi it's an HD TV with stereo sound (1080p and 720p, 60 or 50 Hz). Use it when the cable, a soundbar or an adapter garbles the TV's own profile.")));
+}
+
 async function optimizeCard(v, disp) {
   const card = h("div", { class: "card" });
   v.append(card);
@@ -896,6 +911,7 @@ VIEWS.screen = async (v) => {
         await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value, video_sound: vSound.value === "on", video_volume: +vVol.value } }), "Saved"); reload();
       }, "primary"))));
     optimizeCard(v, disp);
+    tvProfileCard(v);
   }
 
   if (sub === "nowplaying") {
