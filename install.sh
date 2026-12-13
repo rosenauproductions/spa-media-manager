@@ -185,7 +185,17 @@ fi
 [ -f /etc/mpd.conf.orig ] || cp /etc/mpd.conf /etc/mpd.conf.orig 2>/dev/null || true
 render "$APP/system/mpd.conf" /etc/mpd.conf
 systemctl disable --now mpd.socket >/dev/null 2>&1 || true
+# Debian also ships a per-user MPD (socket on port 6600) that starts when you log in over SSH
+# or Raspberry Pi Connect. It steals SpaCast's port, so turn it off for every user.
+systemctl --global disable mpd.socket mpd.service >/dev/null 2>&1 || true
+SPA_UID=$(id -u "$SPA_USER")
+if [ -d "/run/user/$SPA_UID" ]; then
+  sudo -u "$SPA_USER" XDG_RUNTIME_DIR="/run/user/$SPA_UID" systemctl --user disable --now mpd.socket mpd.service >/dev/null 2>&1 || true
+fi
 systemctl enable mpd.service >/dev/null 2>&1
+if command -v ss >/dev/null && ss -ltn 'sport = :6600' | grep -q LISTEN && ! systemctl is-active --quiet mpd.service; then
+  echo "Port 6600 is in use by: $(ss -ltnp 'sport = :6600' | grep -o 'users:(([^)]*' | head -1)"
+fi
 if ! systemctl restart mpd.service; then
   sleep 3
   systemctl reset-failed mpd.service 2>/dev/null || true
