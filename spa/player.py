@@ -22,6 +22,38 @@ from . import config, idlescreen, library, sysinfo
 log = logging.getLogger("spa.player")
 MAX_VIDEO_SECONDS = 6 * 3600
 IDLE_IMAGE = config.STATE_DIR / "idle.png"
+OVERLAY_RAW = config.STATE_DIR / "overlay.bgra"
+CORNERS = ("tl", "tr", "bl", "br")
+
+
+def overlay_bitmap(branding: dict, screen_w: int, screen_h: int, logo_path, dest) -> tuple[int, int, int, int] | None:
+    """Draw the logo for the on-screen overlay as raw premultiplied BGRA (what mpv's
+    overlay-add wants). Returns (x, y, w, h) in screen pixels, or None if it can't be drawn."""
+    from PIL import Image, ImageChops
+
+    try:
+        logo = Image.open(logo_path).convert("RGBA")
+    except Exception:
+        return None
+    bbox = logo.getbbox()  # trim transparent edges so the corner lines up
+    if bbox:
+        logo = logo.crop(bbox)
+    h = max(16, int(screen_h * max(3, min(40, float(branding.get("size", 12)))) / 100))
+    w = max(1, round(logo.width * h / logo.height))
+    if w > screen_w // 2:
+        w = screen_w // 2
+        h = max(1, round(logo.height * w / logo.width))
+    logo = logo.resize((w, h), Image.LANCZOS)
+    opacity = max(5, min(100, float(branding.get("opacity", 70)))) / 100
+    r, g, b, a = logo.split()
+    a = a.point(lambda v: int(v * opacity))
+    r, g, b = (ImageChops.multiply(ch, a) for ch in (r, g, b))  # premultiplied alpha
+    dest.write_bytes(Image.merge("RGBA", (b, g, r, a)).tobytes())  # byte order B,G,R,A
+    m = int(screen_h * max(0, min(15, float(branding.get("margin", 3)))) / 100)
+    corner = branding.get("corner", "br")
+    x = m if corner in ("tl", "bl") else screen_w - w - m
+    y = m if corner in ("tl", "tr") else screen_h - h - m
+    return x, y, w, h
 
 
 class Mpv:
@@ -129,7 +161,11 @@ def mpv_args(settings: dict) -> list[str]:
     ]
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         # Pi OS Lite: draw straight to the HDMI screen with no desktop.
-        args += ["--vo=gpu", "--gpu-context=drm"]
+        if s.get("renderer") == "drm":
+            args += ["--vo=drm"]
+        else:
+            # "fast" = cheap scaling, no dithering: much smoother on a Pi 3's small GPU.
+            args += ["--vo=gpu", "--gpu-context=drm", "--profile=fast"]
         res = s.get("resolution") or "auto"
         if res != "auto":
             args.append(f"--drm-mode={res}")
@@ -160,6 +196,11 @@ class Player:
         self.last_ips: list[str] | None = None
         self.idle_sig = ""
         self.last_ip_check = 0.0
+        self.overlay_sig = ""
+        self.overlay_check = 0.0
+        self.stats_on = False
+        self.stats_check = 0.0
+        self.stats_base: tuple[float, int] | None = None
 
     def announce(self) -> None:
         """Briefly show how to reach the admin page at boot and whenever the network changes.
@@ -194,6 +235,7 @@ class Player:
         self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL)
         self.mpv = Mpv(str(config.MPV_SOCKET))
         self.mpv.connect()
+        self.overlay_sig = ""  # a new mpv has no overlay yet
 
     def ensure_mpv(self) -> None:
         if self.proc is None or self.proc.poll() is not None:
@@ -205,12 +247,114 @@ class Player:
             self.proc.terminate()
         sys.exit(0)
 
+    # --- logo overlay ---
+    def clear_overlay(self) -> None:
+        if self.overlay_sig:
+            try:
+                self.mpv.command("overlay-remove", 0)
+            except Exception:
+                pass
+            self.overlay_sig = ""
+
+    def update_overlay(self, force: bool = False) -> None:
+        """Keep the logo overlay in step with the Branding settings (checked every few seconds)."""
+        if not force and time.time() - self.overlay_check < 3:
+            return
+        self.overlay_check = time.time()
+        branding = config.load_settings().get("branding", {})
+        if not branding.get("overlay"):
+            self.clear_overlay()
+        if self.stats_on:
+            try:
+                self.mpv.command("osd-overlay", 1, "none", "")
+            except Exception:
+                pass
+            self.stats_on = False
+            return
+        try:
+            sw = int(self.mpv.command("get_property", "osd-width").get("data") or 0)
+            sh = int(self.mpv.command("get_property", "osd-height").get("data") or 0)
+        except (Exception,):
+            return
+        if sw < 64 or sh < 64:
+            return  # no picture size yet; try again soon
+        logo = idlescreen.logo_path()
+        sig = json.dumps([branding, sw, sh, str(logo), logo.stat().st_mtime if logo.exists() else 0], sort_keys=True)
+        if sig == self.overlay_sig:
+            return
+        box = overlay_bitmap(branding, sw, sh, logo, OVERLAY_RAW)
+        if not box:
+            self.clear_overlay()
+            return
+        x, y, w, h = box
+        try:
+            r = self.mpv.command("overlay-add", 0, x, y, str(OVERLAY_RAW), 0, "bgra", w, h, w * 4)
+            if r.get("error") not in (None, "success"):
+                raise RuntimeError(r.get("error"))
+            self.overlay_sig = sig
+        except Exception as e:
+            log.warning("logo overlay: %s", e)
+
+    # --- FPS meter ---
+    def prop(self, name: str):
+        try:
+            return self.mpv.command("get_property", name, timeout=1).get("data")
+        except Exception:
+            return None
+
+    def update_stats(self, item: dict | None = None) -> None:
+        """Every 2 s: measure playback (fps, dropped frames) for the web page, and draw the
+        meter on the TV when it's switched on."""
+        now = time.time()
+        if now - self.stats_check < 2:
+            return
+        self.stats_check = now
+        show = bool(config.load_settings()["signage"].get("show_stats"))
+        drops = sum(int(self.prop(n) or 0) for n in ("frame-drop-count", "decoder-frame-drop-count"))
+        fps = self.prop("estimated-vf-fps")
+        target = self.prop("container-fps")
+        w, h = self.prop("width"), self.prop("height")
+        hw = self.prop("hwdec-current")
+        recent = 0
+        if self.stats_base and self.stats_base[1] <= drops:
+            recent = drops - self.stats_base[1]
+        self.stats_base = (now, drops)
+        stats = {
+            "fps": round(fps, 1) if isinstance(fps, (int, float)) else None,
+            "target_fps": round(target, 2) if isinstance(target, (int, float)) else None,
+            "dropped": drops, "dropped_recent": recent,
+            "video": f"{self.prop('video-codec') or '?'}".split(" ")[0] + (f" {w}×{h}" if w and h else ""),
+            "hwdec": hw if hw and hw != "no" else "software",
+            "screen": f"{self.prop('osd-width')}×{self.prop('osd-height')}",
+            "load": round(os.getloadavg()[0], 2),
+            "at": int(now),
+        }
+        try:
+            st = config.read_json(config.SIGNAGE_STATE, {})
+            st["stats"] = stats
+            config.write_json(config.SIGNAGE_STATE, st)
+        except OSError:
+            pass
+        if show:
+            ok = "{\\c&H66FF66&}" if recent == 0 else "{\\c&H4040FF&}"
+            text = (f"{{\\an7}}{{\\fs22}}{{\\bord2}}{ok}{stats['fps'] or '–'} fps{{\\c&HFFFFFF&}}"
+                    f" / {stats['target_fps'] or '?'}\\N"
+                    f"dropped {recent} (2 s) · {drops} total\\N"
+                    f"{stats['video']} · {stats['hwdec']}\\N"
+                    f"screen {stats['screen']} · load {stats['load']}")
+            self.mpv.command("osd-overlay", 1, "ass-events", text)
+            self.stats_on = True
+        elif self.stats_on:
+            self.mpv.command("osd-overlay", 1, "none", "")
+            self.stats_on = False
+
     # --- playback ---
     def show_message(self, text: str, seconds: int = 6) -> None:
         self.mpv.command("show-text", text, seconds * 1000)
 
     def idle_screen(self, label: str) -> None:
         """Nothing to play: show the SpaCast logo with how to connect (or black when blanked)."""
+        self.clear_overlay()
         if label == "Screen blanked":
             if self.idle_sig != "blank":
                 self.mpv.command("stop")
@@ -257,8 +401,13 @@ class Player:
         write_state(state="playing", asset=item["id"], name=item["name"], kind=item["kind"])
         limit = seconds if seconds else MAX_VIDEO_SECONDS
         started = time.time()
+        self.update_overlay(force=True)
+        self.stats_base = None
         while True:
             self.announce()
+            self.update_overlay()
+            if not is_image:
+                self.update_stats()
             ev = m.wait_event({"end-file"}, 1)
             if ev:
                 return "error" if ev.get("reason") == "error" else "done"

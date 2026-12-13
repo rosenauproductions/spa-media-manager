@@ -390,7 +390,7 @@ VIEWS.screen = async (v) => {
         await api("/api/signage/settings", { method: "PUT", body: { blank: !d.blank } }); reload(); }, "sm"))));
 
   const tabs = h("div", { class: "tabs2" });
-  for (const [id, label] of [["media", "Videos & images"], ["playlists", "Video playlists"], ["schedules", "Schedules"], ["settings", "Screen settings"]])
+  for (const [id, label] of [["media", "Videos & images"], ["playlists", "Video playlists"], ["schedules", "Schedules"], ["settings", "Screen settings"], ["branding", "Branding"]])
     tabs.append(h("button", { class: sub === id ? "on" : "", onclick: () => { VIEWS.screen.sub = id; reload(); } }, label));
   v.append(tabs);
 
@@ -499,30 +499,96 @@ VIEWS.screen = async (v) => {
     const decSel = h("select", {}, h("option", { value: "v4l2m2m-copy" }, "Hardware (recommended)"),
       h("option", { value: "v4l2m2m" }, "Hardware, direct (try if choppy)"), h("option", { value: "auto-safe" }, "Automatic"), h("option", { value: "no" }, "Software (slow)"));
     decSel.value = disp.hwdec;
+    const rendSel = h("select", {}, h("option", { value: "gpu" }, "GPU, fast scaling (recommended)"),
+      h("option", { value: "drm" }, "Direct (lightest; best when videos match the resolution)"));
+    rendSel.value = disp.renderer || "gpu";
+    const statsOn = h("input", { type: "checkbox", checked: disp.show_stats, onchange: async () => {
+      await act(() => api("/api/signage/settings", { method: "PUT", body: { show_stats: statsOn.checked } }), statsOn.checked ? "FPS meter on the TV" : "FPS meter off"); } });
+    const statsLine = h("div", { class: "small stats-line" });
+    const showStats = (st) => {
+      if (!st || Date.now() / 1000 - st.at > 10) { statsLine.textContent = "Play a video to measure. (Pictures and the idle screen aren't measured.)"; statsLine.className = "small stats-line muted"; return; }
+      const bad = st.dropped_recent > 0 || (st.target_fps && st.fps && st.fps < st.target_fps * 0.9);
+      statsLine.className = "small stats-line " + (bad ? "bad" : "good");
+      statsLine.textContent = `${st.fps ?? "–"} fps of ${st.target_fps ?? "?"} · dropped ${st.dropped_recent} in the last 2 s (${st.dropped} total) · ${st.video} · decoder ${st.hwdec} · screen ${st.screen} · CPU load ${st.load}`;
+    };
+    showStats(disp.stats);
+    const poll = setInterval(async () => {
+      if (!statsLine.isConnected) return clearInterval(poll);
+      const x = await api("/api/signage/display").catch(() => null);
+      if (x) showStats(x.stats);
+    }, 2000);
     v.append(h("div", { class: "card" }, h("h2", {}, "TV picture"),
       field("Resolution", resSel),
       h("p", { class: "small muted" }, disp.connected === false ? "No TV detected on HDMI right now." : "720p is smoothest on a Pi 3. 1080p is sharper. The screen restarts for a moment when you save."),
-      field("Fit to screen", fitSel), field("Video decoding", decSel),
+      field("Fit to screen", fitSel), field("Video decoding", decSel), field("Video drawing", rendSel),
       h("div", { class: "row end" }, btn("Save picture settings", async () => {
-        await act(() => api("/api/signage/settings", { method: "PUT", body: { resolution: resSel.value, fit: fitSel.value, hwdec: decSel.value } }), "Saved. The screen restarts now"); reload();
-      }, "primary"))));
+        await act(() => api("/api/signage/settings", { method: "PUT", body: { resolution: resSel.value, fit: fitSel.value, hwdec: decSel.value, renderer: rendSel.value } }), "Saved. The screen restarts now"); reload();
+      }, "primary")),
+      h("h3", {}, "Smoothness meter"),
+      h("label", { class: "row" }, statsOn, "Show the FPS meter on the TV"),
+      statsLine,
+      h("p", { class: "small muted" }, "Green = smooth. Red = frames are being dropped. If it drops frames, try 720p + Direct, and check the video itself: 1080p H.264 at 30 fps or less plays best. 60 fps, 4K and HEVC/H.265 videos are too much for a Pi 3.")));
     v.append(h("div", { class: "card" }, h("h2", {}, "Screen settings"),
       field("Default playlist (plays when no schedule matches)", def),
       field("Seconds to show each image (unless set per image)", secs),
       h("p", { class: "small muted" }, "Videos always play silently. Music uses the speakers."),
-      h("h3", {}, "When there's nothing to play"),
-      h("p", { class: "small muted" }, "The TV shows your logo and how to connect. Upload a square PNG (a transparent background looks best)."),
-      h("div", { class: "row" },
-        h("img", { src: "/api/signage/logo?t=" + Date.now(), alt: "logo", style: "width:72px;height:72px;object-fit:contain;background:#0a1214;border-radius:12px" }),
-        dropZone("Tap to choose a new logo", "image/*", async (files) => {
-          await act(() => upload("/api/signage/logo", files.slice(0, 1), "file"), "Logo updated"); reload(); }),
-        btn("Use default logo", async () => { await act(() => api("/api/signage/logo", { method: "DELETE" }), "Default logo"); reload(); }, "sm")),
-      h("div", { class: "row", style: "margin-top:8px" },
-        h("a", { class: "btn sm", href: "/api/signage/idle-preview", target: "_blank" }, "Preview screen"),
-        h("a", { class: "btn sm", href: "/api/signage/idle-preview?hotspot=1", target: "_blank" }, "Preview setup screen")),
+      h("p", { class: "small muted" }, "Your logo and the overlay on top of videos are in Branding."),
       h("div", { class: "row end" }, btn("Save", async () => {
         await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value } }), "Saved"); reload();
       }, "primary"))));
+  }
+
+  if (sub === "branding") {
+    const b = await api("/api/signage/branding");
+    const sample = playing || (d.assets.find((a) => a.enabled) || {}).id;
+    const logoUrl = "/api/signage/logo?t=" + Date.now();
+    const on = h("input", { type: "checkbox", checked: b.overlay });
+    const size = h("input", { type: "range", min: 4, max: 30, step: 1, value: b.size });
+    const opac = h("input", { type: "range", min: 10, max: 100, step: 5, value: b.opacity });
+    const marg = h("input", { type: "range", min: 0, max: 10, step: 0.5, value: b.margin });
+    let corner = b.corner;
+    const logoImg = h("img", { src: logoUrl, alt: "", class: "bp-logo" });
+    const screen = h("div", { class: "bp-screen", style: sample ? `background-image:url('/api/signage/assets/${sample}/thumb')` : "" }, logoImg);
+    const cornerBtns = h("div", { class: "bp-corners" });
+    const labels = { tl: "↖ Top left", tr: "↗ Top right", bl: "↙ Bottom left", br: "↘ Bottom right" };
+    function draw() {
+      // sizes are % of the screen height; left/right % in CSS use the width, so scale those by 9/16
+      const m = +marg.value;
+      Object.assign(logoImg.style, { height: size.value + "%", opacity: on.checked ? opac.value / 100 : 0.2,
+        top: corner[0] === "t" ? m + "%" : "", bottom: corner[0] === "b" ? m + "%" : "",
+        left: corner[1] === "l" ? (m * 9 / 16) + "%" : "", right: corner[1] === "r" ? (m * 9 / 16) + "%" : "" });
+      cornerBtns.innerHTML = "";
+      for (const c of ["tl", "tr", "bl", "br"])
+        cornerBtns.append(h("button", { class: "btn sm" + (c === corner ? " primary" : ""), onclick: () => { corner = c; draw(); } }, labels[c]));
+      sizeV.textContent = size.value + "%"; opacV.textContent = opac.value + "%"; margV.textContent = marg.value + "%";
+    }
+    const sizeV = h("span", { class: "muted small" }), opacV = h("span", { class: "muted small" }), margV = h("span", { class: "muted small" });
+    for (const el of [on, size, opac, marg]) el.oninput = draw;
+    v.append(h("div", { class: "card" }, h("h2", {}, "Logo on screen"),
+      h("p", { class: "small muted" }, "Show your logo in a corner on top of every video and picture, like a TV channel does. It's never shown on the idle screen (that already has the big logo)."),
+      screen,
+      h("label", { class: "row", style: "margin:12px 0" }, on, h("b", {}, "Show the logo on top of videos & pictures")),
+      field("Corner", cornerBtns),
+      field("Size (height of the screen)", h("div", { class: "row" }, h("div", { class: "grow" }, size), sizeV)),
+      field("Opacity", h("div", { class: "row" }, h("div", { class: "grow" }, opac), opacV)),
+      field("Distance from the edge", h("div", { class: "row" }, h("div", { class: "grow" }, marg), margV)),
+      h("div", { class: "row end" }, btn("Save", async () => {
+        await act(() => api("/api/signage/branding", { method: "PUT", body: { overlay: on.checked, corner, size: +size.value, opacity: +opac.value, margin: +marg.value } }),
+          "Saved. The TV updates in a few seconds");
+      }, "primary"))));
+    v.append(h("div", { class: "card" }, h("h2", {}, "Logo"),
+      h("p", { class: "small muted" }, "Used on the idle screen and in the overlay. A PNG with a transparent background looks best."),
+      h("div", { class: "row" },
+        h("img", { src: logoUrl, alt: "logo", style: "width:72px;height:72px;object-fit:contain;background:#0a1214;border-radius:12px" }),
+        dropZone("Tap to choose a new logo", "image/*", async (files) => {
+          await act(() => upload("/api/signage/logo", files.slice(0, 1), "file"), "Logo updated"); reload(); }),
+        btn("Use default logo", async () => { await act(() => api("/api/signage/logo", { method: "DELETE" }), "Default logo"); reload(); }, "sm"))));
+    v.append(h("div", { class: "card" }, h("h2", {}, "Idle screen"),
+      h("p", { class: "small muted" }, "What the TV shows when there's nothing to play: your logo and how to connect."),
+      h("div", { class: "row" },
+        h("a", { class: "btn sm", href: "/api/signage/idle-preview", target: "_blank" }, "Preview screen"),
+        h("a", { class: "btn sm", href: "/api/signage/idle-preview?hotspot=1", target: "_blank" }, "Preview setup screen"))));
+    draw();
   }
 
   function playNow(kind, id, name) {

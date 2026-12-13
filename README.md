@@ -42,11 +42,15 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Videos never make sound.** Music owns the speakers.
 
-**Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Screen settings**.
+**Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Branding**.
+
+**Logo on screen:** in **Screen → Branding** you can show your logo in a corner on top of every video and picture. Pick the corner, size, opacity and distance from the edge, with a live preview.
+
+**TV picture:** in **Screen → Screen settings**, choose the resolution (720p is smoothest on a Pi 3), fit (Fill removes black bars), decoding and drawing mode. Turn on the **FPS meter** to see frames per second and dropped frames on the TV and in the page.
 
 **Schedules:** each schedule plays one video playlist on chosen days between two times (an end time before the start time runs overnight). The first matching schedule wins. When nothing matches, the **default playlist** plays. Disabled items and items outside their dates never play.
 
-**Video tips for a Pi 3:** H.264 MP4 at 1080p or lower plays smoothly. 4K or HEVC/H.265 will stutter, and the app warns you when a file looks like that. "Download to Pi" automatically picks an H.264 version when a site offers one.
+**Video tips for a Pi 3:** H.264 MP4 at 1080p or lower, 30 fps or less, plays smoothly. 60 fps is often too much. 4K or HEVC/H.265 will stutter, and the app warns you when a file looks like that. "Download to Pi" automatically picks an H.264 version when a site offers one.
 
 ## 3. At a new location (no known Wi-Fi)
 

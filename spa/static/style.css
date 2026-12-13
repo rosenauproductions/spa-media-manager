@@ -118,3 +118,10 @@ pre.log { background: #0a1214; padding: 10px; border-radius: 10px; max-height: 5
   .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .now-card .art { width: 64px; height: 64px; font-size: 26px; }
 }
+
+/* Branding preview */
+.bp-screen { position: relative; aspect-ratio: 16 / 9; background: linear-gradient(135deg, #1d4d4f, #0d1b20) center / cover; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+.bp-logo { position: absolute; width: auto; transition: all .15s; }
+.bp-corners { display: flex; flex-wrap: wrap; gap: 6px; }
+.stats-line { padding: 8px 10px; border-radius: 8px; background: var(--panel); margin: 8px 0; font-variant-numeric: tabular-nums; }
+.stats-line.good { color: #6fdc9a; } .stats-line.bad { color: #ff7a7a; }

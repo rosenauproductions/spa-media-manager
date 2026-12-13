@@ -38,7 +38,20 @@ DEFAULTS: dict = {
         # How pictures/videos fill the screen: "fit" (whole picture, may letterbox),
         # "fill" (fill the screen, crops edges) or "stretch".
         "fit": "fit",
+        # "gpu" (smooth scaling) or "drm" (direct, lightest on a Pi 3; best when the video
+        # already matches the screen resolution).
+        "renderer": "gpu",
+        # Show an FPS / dropped-frames meter in the corner of the TV.
+        "show_stats": False,
         "mpv_extra_args": [],
+    },
+    # Logo shown on top of videos and pictures (a "bug" like TV channels use).
+    "branding": {
+        "overlay": False,
+        "corner": "br",     # tl, tr, bl, br
+        "size": 12,         # logo height, % of the screen height
+        "opacity": 70,      # %
+        "margin": 3,        # distance from the edges, % of the screen height
     },
 }
 

@@ -643,6 +643,12 @@ def signage_settings(body: dict = Body(...)):
         if body["fit"] not in ("fit", "fill", "stretch"):
             bad("Bad fit")
         display["fit"] = body["fit"]
+    if "renderer" in body:
+        if body["renderer"] not in ("gpu", "drm"):
+            bad("Bad renderer")
+        display["renderer"] = body["renderer"]
+    if "show_stats" in body:  # no restart needed: the player checks it every 2 s
+        config.save_settings({"signage": {"show_stats": bool(body["show_stats"])}})
     if "hwdec" in body:
         if body["hwdec"] not in ("v4l2m2m-copy", "v4l2m2m", "auto-safe", "no"):
             bad("Bad decoder")
@@ -659,7 +665,33 @@ def signage_settings(body: dict = Body(...)):
 def signage_display():
     s = config.load_settings()["signage"]
     return {"resolution": s.get("resolution", "auto"), "fit": s.get("fit", "fit"),
-            "hwdec": s.get("hwdec", "v4l2m2m-copy"), **sysinfo.screen_modes()}
+            "hwdec": s.get("hwdec", "v4l2m2m-copy"), "renderer": s.get("renderer", "gpu"),
+            "show_stats": bool(s.get("show_stats")), "stats": _player_state().get("stats"),
+            **sysinfo.screen_modes()}
+
+
+@app.get("/api/signage/branding")
+def branding_get():
+    return config.load_settings()["branding"]
+
+
+@app.put("/api/signage/branding")
+def branding_put(body: dict = Body(...)):
+    out = {}
+    if "overlay" in body:
+        out["overlay"] = bool(body["overlay"])
+    if "corner" in body:
+        if body["corner"] not in ("tl", "tr", "bl", "br"):
+            bad("Pick a corner")
+        out["corner"] = body["corner"]
+    for key, lo, hi in (("size", 3, 40), ("opacity", 5, 100), ("margin", 0, 15)):
+        if key in body:
+            try:
+                out[key] = max(lo, min(hi, round(float(body[key]), 1)))
+            except (TypeError, ValueError):
+                bad(f"Bad {key}")
+    config.save_settings({"branding": out})  # the player picks this up within a few seconds
+    return config.load_settings()["branding"]
 
 
 @app.post("/api/signage/play-now")
