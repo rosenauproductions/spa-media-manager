@@ -1073,6 +1073,19 @@ def system_health():
     return {**sysinfo.health(), "screen": _player_state().get("stats")}
 
 
+@app.get("/api/system/diagnostics")
+def system_diagnostics():
+    """One text report of logs and health (secrets masked) to send for troubleshooting."""
+    try:
+        r = subprocess.run(["sudo", "-n", config.ADMIN_CMD, "diag"], capture_output=True, text=True, timeout=90)
+        text = r.stdout or r.stderr
+    except (OSError, subprocess.SubprocessError) as e:
+        text = f"Couldn't collect the report: {e}"
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
+    return Response(text, media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="spacast-diagnostics-{stamp}.txt"'})
+
+
 @app.get("/api/system/check-update")
 def system_check_update():
     return sysinfo.check_for_update()

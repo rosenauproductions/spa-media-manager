@@ -155,3 +155,5 @@ pre.log { background: #0a1214; padding: 10px; border-radius: 10px; max-height: 5
 .art-pick { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px; text-align: left; cursor: pointer; color: inherit; }
 .art-pick:hover { border-color: var(--accent, #4fc3a1); }
 .art-pick img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+.list li.lib-group { position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--line); padding-top: 12px; }
+.list li.lib-group b { font-size: 1.02em; }

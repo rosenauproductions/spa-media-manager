@@ -97,6 +97,29 @@ case "$cmd" in
   remote-off)
     systemctl disable --now spa-remote.service spa-remote-quick.service >/dev/null 2>&1
     echo "Remote access off" ;;
+  diag)
+    # Everything useful for troubleshooting, in one report. Secrets are masked.
+    sec() { printf '\n===== %s =====\n' "$1"; }
+    {
+      sec "SpaCast"; date; hostname; cat /etc/os-release 2>/dev/null | grep PRETTY; uname -a
+      git -C "$SPA_APP" log -1 --format='version %h %cd' 2>/dev/null; uptime
+      sec "Pi health"; for a in measure_temp get_throttled "measure_clock arm" "get_mem gpu" measure_volts; do echo "$a: $(vcgencmd $a 2>&1)"; done
+      free -h; df -h / "$SPA_DATA" 2>/dev/null
+      sec "Services"; systemctl --no-pager --failed
+      for u in spa-web spa-player spa-spotify raspotify mpd owntone spa-hotspot.timer spa-remote spa-remote-quick spa-update NetworkManager; do
+        printf '%-20s %s\n' "$u" "$(systemctl is-active $u 2>&1) / $(systemctl is-enabled $u 2>&1)"; done
+      sec "Warnings and errors this boot"; journalctl -b -p warning --no-pager -n 250 -o short-monotonic
+      for u in spa-web spa-player spa-spotify mpd owntone spa-hotspot spa-update spa-remote spa-remote-quick; do
+        sec "Log: $u (last 80 lines)"; journalctl -b -u "$u" --no-pager -n 80 -o short-monotonic 2>&1; done
+      sec "Kernel (power, USB, errors)"; dmesg -T 2>/dev/null | grep -iE "voltage|throttl|error|fail|usb .*disconnect|oom|killed process" | tail -60
+      sec "Sound"; aplay -l 2>&1; cat /etc/asound.conf 2>/dev/null
+      sec "MPD log"; tail -n 60 /var/log/mpd/mpd.log 2>/dev/null
+      sec "Network"; nmcli -t -f NAME,TYPE,DEVICE connection show --active 2>&1; ip -br addr
+      sec "Screen"; cat /sys/class/drm/*/status 2>/dev/null | paste -sd' '; for m in /sys/class/drm/*HDMI*/modes; do echo "$m: $(head -3 $m | paste -sd' ')"; done
+      sec "config.txt"; grep -vE '^\s*(#|$)' /boot/firmware/config.txt 2>/dev/null
+      sec "Music and videos"; find "$SPA_DATA/music" -type f 2>/dev/null | wc -l | xargs echo "music files:"; du -sh "$SPA_DATA"/* 2>/dev/null
+    } 2>&1 | sed -E 's/((token|secret|password|passwd|key|credentials?)["= :]+)[^ ,"]+/\1***/Ig; s/eyJ[A-Za-z0-9_.-]{20,}/***/g'
+    ;;
   *)
     die "unknown command" ;;
 esac

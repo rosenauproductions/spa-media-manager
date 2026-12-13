@@ -47,10 +47,24 @@ def _track(d: dict) -> dict:
         "artist": d.get("artist", ""),
         "album": d.get("album", ""),
         "name": d.get("name", ""),
+        "albumartist": d.get("albumartist", ""),
+        "track": _num(d.get("track")),
+        "disc": _num(d.get("disc")),
+        "genre": d.get("genre", ""),
+        "year": str(d.get("date") or d.get("originaldate") or "")[:4],
+        "added": d.get("added") or d.get("last-modified", ""),
         "duration": float(d.get("duration") or d.get("time") or 0),
         "pos": int(d["pos"]) if "pos" in d else None,
         "stream": "://" in f,
     }
+
+
+def _num(v) -> int:
+    """'3/12' -> 3; anything odd -> 0."""
+    try:
+        return int(str(v).split("/")[0])
+    except (TypeError, ValueError):
+        return 0
 
 
 def _first(v):

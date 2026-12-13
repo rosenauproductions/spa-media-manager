@@ -33,7 +33,7 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 | Tab | What it does |
 | --- | --- |
 | **Music** | Now playing, play/pause/skip, volume, shuffle/repeat, the queue. |
-| **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. **Album artwork**: albums with no art get a cover found online (iTunes / MusicBrainz). The album's own art always comes first; **Change** fixes a wrong match, **Use local artwork** forces the album's own art. Found covers are saved as `cover-spacast.jpg`, so your files are never changed. |
+| **Library** | Upload songs, or a **.zip of folders** (Artist / Album / songs, kept as they are; songs already there are skipped), search, **sort** (title, artist, album, folder, genre, year, recently added, length; album/artist/folder views group songs with Play and Select per group), play, add to queue or playlists, download, delete. Paste a **YouTube** link to save its audio, or play it without saving. **Album artwork**: albums with no art get a cover found online (iTunes / MusicBrainz). The album's own art always comes first; **Change** fixes a wrong match, **Use local artwork** forces the album's own art. Found covers are saved as `cover-spacast.jpg`, so your files are never changed. |
 | **Playlists** | Music playlists: play, shuffle, rename, remove songs. |
 | **Radio** | Internet radio and stream links. Tap to play, or add them to playlists. |
 | **Screen** | Videos and images: upload, download, enable/disable, date windows, per-item times, video playlists, schedules, "play now", skip, blank screen. |
@@ -137,6 +137,7 @@ An update pulls the newest version from GitHub, refreshes Python packages (inclu
 
 ## 9. Troubleshooting
 
+- **Admin → Logs → Download report** saves one text file with health, all logs and warnings (secrets masked). Over SSH: `sudo spa-admin diag > ~/spacast-report.txt`.
 - **Admin → Logs** shows each service's log. Over SSH: `journalctl -u spa-web -u spa-player -u mpd -e`.
 - No sound from the jack: Admin → Music output → choose `Headphones`. If it hisses, a cheap USB sound card sounds better; pick it there.
 - Black screen: Admin → *Restart screen player*. Check that some items are enabled and in their date window, and that the screen isn't blanked.

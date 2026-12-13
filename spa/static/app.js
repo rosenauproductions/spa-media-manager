@@ -354,7 +354,11 @@ async function spotifyCard(v) {
 
 VIEWS.library = async (v) => {
   let items = [], selected = new Set(), filter = "";
+  let sortBy = localStorage.getItem("spa.libSort") || "artist";
   const listEl = h("ul", { class: "list" });
+  const SORTS = { title: "Title", artist: "Artist", album: "Album", folder: "Folder", genre: "Genre", year: "Year", added: "Recently added", length: "Length" };
+  const sortSel = h("select", { "aria-label": "Sort by", style: "width:auto", onchange: () => { sortBy = sortSel.value; localStorage.setItem("spa.libSort", sortBy); draw(); } },
+    ...Object.entries(SORTS).map(([k, l]) => h("option", { value: k, selected: k === sortBy }, "Sort: " + l)));
   const search = h("input", { type: "search", placeholder: "Search songs, artists, albums…",
     oninput: () => { filter = search.value.toLowerCase(); draw(); } });
   const bar = progressBar(); bar.style.display = "none";
@@ -386,7 +390,7 @@ VIEWS.library = async (v) => {
       h("div", { class: "row small", style: "margin-top:6px" }, h("label", { class: "row" }, ytList, "Whole playlist"), ytAdd),
       jobsEl),
     h("div", { class: "card" },
-      h("div", { class: "row" }, h("div", { class: "grow" }, search), btn("Rescan", async () => {
+      h("div", { class: "row" }, h("div", { class: "grow" }, search), sortSel, btn("Rescan", async () => {
         await act(() => api("/api/music/rescan", { body: {} }), "Rescanning…"); setTimeout(load, 2000); }, "sm")),
       h("div", { class: "row", style: "margin:10px 0" }, selInfo,
         btn("Play", () => withSel((u) => api("/api/music/queue/add", { body: { uris: u, play_now: true } }), "Playing"), "sm primary"),
@@ -415,19 +419,56 @@ VIEWS.library = async (v) => {
         close();
       }, "primary"))]);
   }
-  const shown = () => items.filter((t) => !filter || `${t.title} ${t.artist} ${t.album} ${t.file}`.toLowerCase().includes(filter));
+  const folderOf = (t) => { const p = t.file.split("/"); return p.length > 1 ? p.slice(0, -1).join(" / ") : "(top folder)"; };
+  const artistOf = (t) => t.albumartist || t.artist || "Unknown artist";
+  const cmp = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  const inAlbum = (a, b) => (a.disc - b.disc) || (a.track - b.track) || cmp(a.file, b.file);
+  // [group label, then-order] for each sort; songs inside an album keep track order
+  const ORDER = {
+    title: { key: (t) => t.title, then: (a, b) => cmp(artistOf(a), artistOf(b)) },
+    artist: { group: artistOf, key: (t) => artistOf(t), then: (a, b) => cmp(a.album, b.album) || inAlbum(a, b) },
+    album: { group: (t) => (t.album || "Unknown album") + (artistOf(t) ? " · " + artistOf(t) : ""), key: (t) => t.album || "\uffff", then: (a, b) => cmp(artistOf(a), artistOf(b)) || inAlbum(a, b) },
+    folder: { group: folderOf, key: folderOf, then: (a, b) => inAlbum(a, b) },
+    genre: { group: (t) => t.genre || "No genre", key: (t) => t.genre || "\uffff", then: (a, b) => cmp(artistOf(a), artistOf(b)) || cmp(a.album, b.album) || inAlbum(a, b) },
+    year: { group: (t) => t.year || "No year", key: (t) => -(+t.year || 0), then: (a, b) => cmp(artistOf(a), artistOf(b)) || cmp(a.album, b.album) || inAlbum(a, b) },
+    added: { key: (t) => t.added, desc: true, then: (a, b) => cmp(a.album, b.album) || inAlbum(a, b) },
+    length: { key: (t) => t.duration, desc: true, then: (a, b) => cmp(a.title, b.title) },
+  };
+  const shown = () => {
+    const o = ORDER[sortBy] || ORDER.artist;
+    const list = items.filter((t) => !filter || `${t.title} ${t.artist} ${t.albumartist} ${t.album} ${t.genre} ${t.file}`.toLowerCase().includes(filter));
+    return list.sort((a, b) => {
+      const ka = o.key(a), kb = o.key(b);
+      const c = typeof ka === "number" && typeof kb === "number" ? ka - kb : cmp(ka, kb);
+      return (o.desc ? -c : c) || o.then(a, b);
+    });
+  };
   function draw() {
     listEl.innerHTML = "";
     const s = shown();
+    const o = ORDER[sortBy] || ORDER.artist;
     selInfo.textContent = selected.size ? `${selected.size} selected` : `${s.length} songs`;
     if (!s.length) listEl.append(h("li", { class: "muted" }, items.length ? "No matches" : "No music yet. Upload some above."));
+    let last = null;
     for (const t of s.slice(0, 500)) {
+      if (o.group) {
+        const g = o.group(t);
+        if (g !== last) {
+          last = g;
+          const songs = s.filter((x) => o.group(x) === g);
+          listEl.append(h("li", { class: "lib-group" }, h("b", { class: "grow" }, g), h("span", { class: "small muted" }, `${songs.length} song${songs.length === 1 ? "" : "s"}`),
+            btn("Play", async () => { await act(() => api("/api/music/queue/add", { body: { uris: songs.map((x) => x.file), play_now: true } }), "Playing " + g); pollStatus(); }, "sm"),
+            btn("Select", () => { const all = songs.every((x) => selected.has(x.file)); songs.forEach((x) => all ? selected.delete(x.file) : selected.add(x.file)); draw(); }, "sm")));
+        }
+      }
       const cb = h("input", { type: "checkbox", checked: selected.has(t.file),
         onchange: () => { cb.checked ? selected.add(t.file) : selected.delete(t.file); draw(); } });
+      const sub = sortBy === "folder" ? [t.artist, t.album] : sortBy === "genre" ? [t.artist, t.album] : [t.artist, t.album, folderOf(t)];
       listEl.append(h("li", {}, cb,
         h("div", { class: "t", style: "cursor:pointer", onclick: async () => {
           await act(() => api("/api/music/queue/add", { body: { uris: [t.file], play_now: true } }), "Playing"); pollStatus(); } },
-          h("b", {}, t.title), h("div", { class: "small muted" }, [t.artist, t.album, t.file.split("/")[0]].filter(Boolean).join(" · "))),
+          h("b", {}, (t.track && (sortBy === "album" || sortBy === "folder") ? t.track + ". " : "") + t.title),
+          h("div", { class: "small muted" }, [...sub, sortBy === "year" ? "" : t.year, sortBy === "genre" ? "" : t.genre].filter(Boolean).join(" · "))),
         h("span", { class: "small muted" }, fmtTime(t.duration)),
         h("a", { class: "btn sm", href: "/api/music/download?file=" + encodeURIComponent(t.file), download: "" }, "⬇")));
     }
@@ -1253,6 +1294,9 @@ VIEWS.admin = async (v) => {
     const sel = h("select", {}, ["spa-web", "spa-player", "mpd", "spa-spotify", "raspotify", "spa-update", "spa-hotspot"].map((s) => h("option", { value: s }, s)));
     const load = async () => { pre.textContent = "Loading…"; const r = await api("/api/system/logs?service=" + sel.value).catch((e) => ({ log: e.message })); pre.textContent = r.log; pre.scrollTop = 1e9; };
     sel.onchange = load;
+    v.append(h("div", { class: "card" }, h("h2", {}, "Full diagnostics report"),
+      h("p", { class: "small muted" }, "One text file with the Pi's health, every SpaCast log, warnings, sound, screen and network info. Passwords and keys are masked. Send it to whoever is helping you."),
+      h("a", { class: "btn primary", href: "/api/system/diagnostics", download: "" }, "⬇ Download report")));
     v.append(h("div", { class: "card" }, h("div", { class: "row" }, sel, btn("Refresh", load, "sm")), pre)); load();
   }
 };
