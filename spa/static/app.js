@@ -552,15 +552,17 @@ VIEWS.screen = async (v) => {
     const marg = h("input", { type: "range", min: 0, max: 10, step: 0.5, value: b.margin });
     let corner = b.corner;
     const logoImg = h("img", { src: logoUrl, alt: "", class: "bp-logo" });
-    const screen = h("div", { class: "bp-screen", style: sample ? `background-image:url('/api/signage/assets/${sample}/thumb')` : "" }, logoImg);
+    const offTag = h("div", { class: "bp-off" }, "Overlay is off: tick the box below to show it on the TV");
+    const screen = h("div", { class: "bp-screen", style: sample ? `background-image:url('/api/signage/assets/${sample}/thumb')` : "" }, logoImg, offTag);
     const cornerBtns = h("div", { class: "bp-corners" });
     const labels = { tl: "↖ Top left", tr: "↗ Top right", bl: "↙ Bottom left", br: "↘ Bottom right" };
     function draw() {
       // sizes are % of the screen height; left/right % in CSS use the width, so scale those by 9/16
       const m = +marg.value;
-      Object.assign(logoImg.style, { height: size.value + "%", opacity: on.checked ? opac.value / 100 : 0.2,
+      Object.assign(logoImg.style, { height: size.value + "%", opacity: opac.value / 100, filter: on.checked ? "" : "grayscale(1)",
         top: corner[0] === "t" ? m + "%" : "", bottom: corner[0] === "b" ? m + "%" : "",
         left: corner[1] === "l" ? (m * 9 / 16) + "%" : "", right: corner[1] === "r" ? (m * 9 / 16) + "%" : "" });
+      offTag.style.display = on.checked ? "none" : "";
       cornerBtns.innerHTML = "";
       for (const c of ["tl", "tr", "bl", "br"])
         cornerBtns.append(h("button", { class: "btn sm" + (c === corner ? " primary" : ""), onclick: () => { corner = c; draw(); } }, labels[c]));
