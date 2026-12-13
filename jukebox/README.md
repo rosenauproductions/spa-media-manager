@@ -105,6 +105,9 @@ Owner → Music source:
 - **Google Drive folder** (read-only): paste the folder link and the token from
   `rclone authorize "drive"` (same as SpaCast's Drive import).
 - **Kodi**: Kodi's web remote address (Settings → Services → Control → allow HTTP), user, password.
+- **Music on the TV itself or a USB stick in it**: the Fire TV app reads what Android has indexed
+  (it asks once for permission), sends the list and album pictures to the brain, and plays each
+  song from its own storage. Only that TV can play them.
 - **Folder or USB drive** on the brain's computer, or the **Demo library**.
 
 Rescan reads the whole library again (shares keep a saved list and refresh it every 6 hours).

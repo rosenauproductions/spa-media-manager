@@ -482,6 +482,7 @@ class Brain:
         cur = self.st["now"]
         out = {
             "name": s["name"],
+            "source": s["source"]["kind"],
             "now": cur and {**cur, "rating": self.rating(cur["song"]["id"]), "skip_votes": len(self.st["skip_votes"])},
             "line": [{"rid": r["rid"], "song": r["song"], "name": r.get("name", ""), "votes": len(r["votes"]),
                       "mine": r["by"] == gid, "voted": gid in r["votes"]} for r in self.line()],

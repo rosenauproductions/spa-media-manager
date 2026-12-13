@@ -297,7 +297,7 @@ def set_settings(body: dict = Body(...)):
         changes["name"] = str(body["name"])[:40] or "Jukebox"
     if "source" in body:
         src = {k: str(v).strip() for k, v in body["source"].items() if k in config.DEFAULTS["source"]}
-        if src.get("kind") not in (None, "jellyfin", "folder", "demo", "kodi", "smb", "gdrive"):
+        if src.get("kind") not in (None, "jellyfin", "folder", "demo", "kodi", "smb", "gdrive", "tv"):
             raise HTTPException(400, "Unknown source")
         for k in SECRET_KEYS:
             if src.get(k, "").startswith("••••"):
@@ -422,6 +422,27 @@ def screen_pick(body: dict = Body(...), token: str = Depends(screen)):
     if body.get("now"):
         b.command("skip")
     return r
+
+
+@app.post("/api/screen/library")
+def screen_library(body: dict = Body(...), token: str = Depends(screen)):
+    """The TV's own music (device storage / USB stick), sent by the TV app."""
+    src = B().source()
+    if src.kind != "tv":
+        return {"ignored": True}
+    return src.save_library(list(body.get("songs") or []), token[:8])
+
+
+@app.post("/api/screen/art/{album_id}")
+async def screen_art(album_id: str, request: Request, token: str = Depends(screen)):
+    src = B().source()
+    if src.kind != "tv":
+        return {"ignored": True}
+    try:
+        src.save_art(album_id, await request.body())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
 
 
 @app.get("/media/{song_id}")

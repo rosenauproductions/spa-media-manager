@@ -267,3 +267,21 @@ def test_local_art_first_then_found_cover(tmp_path, monkeypatch):
     assert art.get(src, by["No Art"], by["No Art"]["id"], 200)[0] == b"found"
     art.use_local(by["No Art"]["id"])
     assert art.get(src, by["No Art"], by["No Art"]["id"], 200) is None
+
+
+def test_tv_own_music(b, monkeypatch):
+    from jukebox.sources.tvlocal import TVLocal
+
+    sources.set_for_tests(TVLocal())
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    pid = c.post("/api/screen/pair", json={"name": "Fire TV"}).json()["pair_id"]
+    h = {"X-Screen-Token": c.get(f"/api/screen/pair/{pid}").json()["token"]}
+    songs = [{"id": f"tv{n}", "title": f"Song {n}", "artist": "Ray", "album": "Genius", "album_id": "tva5",
+              "duration": 180, "track": n} for n in (2, 1)] + [{"id": "x1", "album_id": "nope"}]
+    r = c.post("/api/screen/library", headers=h, json={"songs": songs}).json()
+    assert r == {"songs": 2, "albums": 1, "need_art": ["tva5"]}
+    assert c.post("/api/screen/art/tva5", headers=h, content=b"\xff\xd8jpeg").json()["ok"]
+    assert c.get("/api/art/tva5").content == b"\xff\xd8jpeg"
+    assert [s["id"] for s in c.get("/api/albums/A").json()["songs"]] == ["tv1", "tv2"]
+    c.post("/api/pick", json={"code": "A2"})
+    assert c.post("/api/screen/next", headers=h).json()["now"]["url"] == "local:tv2"

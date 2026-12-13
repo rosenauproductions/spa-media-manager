@@ -54,7 +54,7 @@
       const wait = hook('onNow', core.now);
       if (core.now) {
         const a = core.audio;
-        a.pause(); a.src = core.now.url; a.load(); core.applyVolume();
+        a.pause(); a.src = playable(core.now.url); a.load(); core.applyVolume();
         if (wait && wait.then) await Promise.race([wait, new Promise((res) => setTimeout(res, 15000))]);
         await a.play().catch(() => { $('tap').classList.remove('hidden'); });
       } else {
@@ -89,8 +89,43 @@
   }
 
   core.refresh = async function () {
-    try { core.state = await core.api('/api/state'); hook('onState', core.state); } catch (e) { /* next time */ }
+    try {
+      core.state = await core.api('/api/state'); hook('onState', core.state);
+      if (core.state.source === 'tv' && Date.now() - local.synced > 30 * 60000) syncLocal();
+    } catch (e) { /* next time */ }
   };
+
+  // ---------- music on this TV itself (or a USB stick in it), through the TV app ----------
+  const app = window.JukeboxApp;
+  const local = { base: '', synced: 0, busy: false };
+  function playable(url) {
+    if (!url || !url.startsWith('local:')) return url;
+    if (!local.base && app && app.localMusic) local.base = app.localMusic();
+    if (!local.base) { core.toast('This song is on the jukebox TV\'s own storage'); return ''; }
+    return local.base + '/song/' + encodeURIComponent(url.slice(6));
+  }
+  async function syncLocal() {
+    if (local.busy || !app || !app.localMusic) return;
+    local.busy = true; local.synced = Date.now();
+    try {
+      local.base = app.localMusic();
+      if (!local.base) { core.toast('Allow the jukebox to read music on this TV'); local.synced = 0; return; }
+      const songs = JSON.parse(app.localLibrary() || '[]');
+      const r = await core.post('/api/screen/library', { songs });
+      if (r.ignored) return;
+      core.toast(`Found ${r.songs} songs on this TV`);
+      core.loadAlbums();
+      for (const id of r.need_art || []) {   // album pictures, a few at a time
+        const b64 = app.localArt(id);
+        if (!b64) continue;
+        const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        await fetch('/api/screen/art/' + encodeURIComponent(id), { method: 'POST', body: bin, headers: { 'X-Screen-Token': core.token } }).catch(() => {});
+      }
+      if ((r.need_art || []).length) core.loadAlbums();
+    } catch (e) { core.toast('Reading this TV\'s music failed: ' + e.message); }
+    finally { local.busy = false; }
+  }
+  window.jukeboxLocalReady = () => { local.synced = 0; syncLocal(); };
   core.loadAlbums = async function () {
     try { core.albums = await core.api('/api/screen/albums'); hook('onAlbums', core.albums); } catch (e) { hook('onAlbums', [], e.message); }
   };

@@ -22,6 +22,10 @@ def make(cfg: dict) -> Source:
         from .folder import Folder
 
         return Folder(cfg.get("folder", ""))
+    if kind == "tv":
+        from .tvlocal import TVLocal
+
+        return TVLocal()
     if kind == "demo":
         from .demo import Demo
 

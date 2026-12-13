@@ -3,6 +3,7 @@ package com.rosenau.jukebox
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.http.SslError
 import android.os.Build
@@ -23,7 +24,8 @@ import android.webkit.WebViewClient
 
 /**
  * The jukebox screen for Fire TV / Android TV: a full-screen web view of the brain's TV page
- * (http://<brain>:8097/tv). The page plays the music itself, straight from Jellyfin.
+ * (http://<brain>:8097/tv). The page plays the music itself, straight from the source, or from
+ * this TV's own storage / a USB stick (see LocalMusic).
  * First start (or long-press OK / Menu) shows a setup page to enter the brain's address.
  */
 class MainActivity : Activity() {
@@ -32,6 +34,13 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var onSetup = false
     private var retries = 0
+    private val local by lazy { LocalMusic(this) }
+
+    private fun musicPermission(): String =
+        if (Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_AUDIO" else "android.permission.READ_EXTERNAL_STORAGE"
+
+    private fun canReadMusic(): Boolean =
+        Build.VERSION.SDK_INT < 23 || checkSelfPermission(musicPermission()) == PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,6 +140,27 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun setup() { main.post { showSetup("") } }
+
+        /** Music on this TV (or a USB stick in it): the address songs play from, or "" (asks for permission). */
+        @JavascriptInterface
+        fun localMusic(): String {
+            if (!canReadMusic()) {
+                if (Build.VERSION.SDK_INT >= 23) main.post { requestPermissions(arrayOf(musicPermission()), 7) }
+                return ""
+            }
+            return "http://127.0.0.1:" + local.start()
+        }
+
+        @JavascriptInterface
+        fun localLibrary(): String = if (canReadMusic()) local.library().toString() else "[]"
+
+        /** An album picture as base64 JPEG, or "". */
+        @JavascriptInterface
+        fun localArt(albumId: String): String {
+            val id = albumId.removePrefix("tva").toLongOrNull() ?: return ""
+            val data = local.albumArt(id) ?: return ""
+            return android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP)
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -157,6 +187,11 @@ class MainActivity : Activity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == 7) web.evaluateJavascript("window.jukeboxLocalReady && window.jukeboxLocalReady()", null)
     }
 
     override fun onResume() {
