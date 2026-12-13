@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs at the very end of shutdown, after the SD card is read-only: tell the TV it's safe.
+[ "$1" = poweroff ] || [ "$1" = halt ] || exit 0
+[ -s /usr/local/share/spacast/safe.fb ] && [ -w /dev/fb0 ] && cat /usr/local/share/spacast/safe.fb > /dev/fb0
+sleep 1
+exit 0

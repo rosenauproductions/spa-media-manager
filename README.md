@@ -138,6 +138,8 @@ An update pulls the newest version from GitHub, refreshes Python packages (inclu
 ## 9. Troubleshooting
 
 - **Boot logo:** the TV shows the SpaCast logo from power-on, then a progress bar with what's starting (Wi-Fi and address, music, admin page, Spotify, AirPlay, screen), during restarts and updates, and while rebooting; Linux boot text is hidden. To turn it off, install with `SPA_SPLASH=0`.
+- **Unplugging:** Admin → General → *Shut down to unplug safely*. The page and the TV say "Safe to unplug" when it's done (or wait for the Pi's green light to stop flashing). Pulling the plug while it runs can damage the SD card.
+- **Faster boot:** the installer turns off services SpaCast doesn't use (Bluetooth, modem manager, printers, waiting for the network, and a few more; listed in `/etc/spacast-trimmed`). `sudo spa-admin untrim` turns them back on, and installing with `SPA_TRIM=0` skips this.
 - **Admin → Logs → Download report** saves one text file with health, all logs and warnings (secrets masked). Over SSH: `sudo spa-admin diag > ~/spacast-report.txt`.
 - **Admin → Logs** shows each service's log. Over SSH: `journalctl -u spa-web -u spa-player -u mpd -e`.
 - No sound from the jack: Admin → Music output → choose `Headphones`. If it hisses, a cheap USB sound card sounds better; pick it there.

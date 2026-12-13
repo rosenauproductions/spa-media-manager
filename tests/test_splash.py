@@ -44,3 +44,10 @@ def test_boot_progress(monkeypatch):
     assert any(t.startswith("AirPlay") and s == "off" for s, t in steps)
     img = splash.render(1280, 720, steps=steps, progress=p2)
     assert img.size == (1280, 720)
+
+
+def test_safe_unplug_screen_prerender(tmp_path, monkeypatch):
+    monkeypatch.setattr(splash, "_fb_info", lambda _fb: (128, 72, 16, 256))
+    out = tmp_path / "safe.fb"
+    splash.main(["--safe-fb", str(out)])
+    assert out.stat().st_size == 72 * 256

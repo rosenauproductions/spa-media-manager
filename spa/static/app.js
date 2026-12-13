@@ -68,6 +68,29 @@ function confirmBox(text, yesLabel = "Delete") {
     h("div", { class: "row end" }, btn("Cancel", () => { close(); res(false); }),
       btn(yesLabel, () => { close(); res(true); }, "primary"))]));
 }
+// Safe unplug: shut down, then say when it's safe (the page can no longer reach the Pi + a few seconds).
+async function safeUnplug() {
+  if (!(await confirmBox("Shut SpaCast down so it can be unplugged safely? Music and the TV stop. Plug it back in to start again.", "Shut down"))) return;
+  try { await api("/api/system/shutdown", { body: {} }); } catch (e) { return toast(e.message, true); }
+  const msg = h("p", {}, "Shutting down… Don't unplug yet.");
+  const bar = progressBar(); bar.set(0.05);
+  const close = modal(() => [h("h2", {}, "⏻ Shutting down"), msg, bar,
+    h("p", { class: "small muted" }, "It's safe when this says so, the TV shows “Safe to unplug”, or the Pi's green light stops flashing.")]);
+  const t0 = Date.now();
+  let goneAt = 0;
+  const step = async () => {
+    const secs = (Date.now() - t0) / 1000;
+    const up = await fetch("/api/me", { cache: "no-store", signal: AbortSignal.timeout(2000) }).then(() => true).catch(() => false);
+    if (!up && !goneAt) goneAt = Date.now();
+    const done = goneAt && Date.now() - goneAt > 8000;
+    bar.set(done ? 1 : Math.min(0.9, 0.05 + secs * 0.03));
+    if (done) { msg.innerHTML = ""; msg.append(h("b", { class: "ok" }, "✅ Safe to unplug now.")); return; }
+    if (secs > 90) { msg.textContent = "It's taking a while. Wait until the green light on the Pi stops flashing, then unplug."; return; }
+    setTimeout(step, 1500);
+  };
+  setTimeout(step, 3000);
+  return close;
+}
 function fmtUptime(s) {
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${hh}h` : hh ? `${hh}h ${mm}m` : `${mm} min`;
@@ -1263,7 +1286,7 @@ VIEWS.admin = async (v) => {
         h("div", { class: "row" },
           btn("Restart screen player", () => act(() => api("/api/system/restart-player", { body: {} }), "Restarted")),
           btn("Reboot", async () => { if (await confirmBox("Reboot the Pi?", "Reboot")) act(() => api("/api/system/reboot", { body: {} }), "Rebooting"); }),
-          btn("Shut down", async () => { if (await confirmBox("Shut down the Pi? You'll need to unplug and replug it to start again.", "Shut down")) act(() => api("/api/system/shutdown", { body: {} }), "Shutting down"); }, "danger"))));
+          btn("⏻ Shut down to unplug safely", safeUnplug, "danger"))));
   }
 
   if (sub === "network") {

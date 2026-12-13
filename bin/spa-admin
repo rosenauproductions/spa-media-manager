@@ -12,7 +12,13 @@ case "$cmd" in
     systemctl start --no-block spa-update.service
     echo "Update started. The page will reload when it's done." ;;
   reboot)   later "systemctl reboot"; echo "Rebooting…" ;;
-  shutdown) later "systemctl poweroff"; echo "Shutting down…" ;;
+  shutdown)
+    # Pre-draw the "Safe to unplug" screen (shown at the very end, once the SD card is read-only).
+    mkdir -p /usr/local/share/spacast
+    sudo -u "$SPA_USER" env SPA_DATA="$SPA_DATA" "$SPA_APP/.venv/bin/python" -m spa.splash --safe-fb /tmp/spacast-safe.fb >/dev/null 2>&1 \
+      && mv /tmp/spacast-safe.fb /usr/local/share/spacast/safe.fb
+    echo "Shutting down… wait for “Safe to unplug”" > /run/spacast-splash
+    later "systemctl poweroff"; echo "Shutting down…" ;;
   restart-player) systemctl restart spa-player.service; echo "Screen player restarted" ;;
   set-time)
     [[ ${1:-} =~ ^[0-9]{10}$ ]] || die "bad time"
@@ -97,6 +103,12 @@ case "$cmd" in
   remote-off)
     systemctl disable --now spa-remote.service spa-remote-quick.service >/dev/null 2>&1
     echo "Remote access off" ;;
+  untrim)
+    # Turn back on what the installer turned off for a faster boot.
+    systemctl unmask NetworkManager-wait-online.service >/dev/null 2>&1 || true
+    [ -f /etc/spacast-trimmed ] && while read -r u; do [ -n "$u" ] && systemctl enable "$u" >/dev/null 2>&1 && echo "on: $u"; done < /etc/spacast-trimmed
+    sed -i '/^dtoverlay=disable-bt$/d' /boot/firmware/config.txt 2>/dev/null || true
+    rm -f /etc/spacast-trimmed; echo "Done. Reboot to apply. (Run the installer with SPA_TRIM=0 to keep them on.)" ;;
   diag)
     # Everything useful for troubleshooting, in one report. Secrets are masked.
     sec() { printf '\n===== %s =====\n' "$1"; }
@@ -105,6 +117,9 @@ case "$cmd" in
       git -C "$SPA_APP" log -1 --format='version %h %cd' 2>/dev/null; uptime
       sec "Pi health"; for a in measure_temp get_throttled "measure_clock arm" "get_mem gpu" measure_volts; do echo "$a: $(vcgencmd $a 2>&1)"; done
       free -h; df -h / "$SPA_DATA" 2>/dev/null
+      sec "Boot time"; systemd-analyze 2>&1 | head -3; systemd-analyze blame --no-pager 2>&1 | head -25
+      systemd-analyze critical-chain --no-pager spa-player.service 2>&1 | head -25
+      sec "Enabled services"; systemctl list-unit-files --type=service,timer --state=enabled --no-pager --no-legend 2>&1 | awk '{print $1}' | paste -sd' '
       sec "Services"; systemctl --no-pager --failed
       for u in spa-web spa-player spa-spotify raspotify mpd owntone spa-hotspot.timer spa-remote spa-remote-quick spa-update NetworkManager; do
         printf '%-20s %s\n' "$u" "$(systemctl is-active $u 2>&1) / $(systemctl is-enabled $u 2>&1)"; done

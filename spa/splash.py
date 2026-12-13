@@ -86,8 +86,9 @@ def _fb_info(fb: str) -> tuple[int, int, int, int]:
     return w, h, bpp, stride
 
 
-def to_framebuffer(message: str = "", fb: str = "/dev/fb0", img: Image.Image | None = None) -> bool:
-    """Draw the splash straight on the HDMI screen (works whenever mpv isn't holding it)."""
+def to_framebuffer(message: str = "", fb: str = "/dev/fb0", img: Image.Image | None = None, out: str | None = None) -> bool:
+    """Draw the splash straight on the HDMI screen (works whenever mpv isn't holding it).
+    With out=, save the raw screen bytes to that file instead (for the shutdown screen)."""
     try:
         w, h, bpp, stride = _fb_info(fb)
     except (OSError, ValueError):
@@ -104,7 +105,7 @@ def to_framebuffer(message: str = "", fb: str = "/dev/fb0", img: Image.Image | N
     if stride != row:
         raw = b"".join(raw[y * row:(y + 1) * row].ljust(stride, b"\0") for y in range(h))
     try:
-        with open(fb, "wb") as f:
+        with open(out or fb, "wb") as f:
             f.write(raw)
     except OSError:
         return False
@@ -219,12 +220,16 @@ def main(argv=None) -> int:
     ap.add_argument("--tga")
     ap.add_argument("--png")
     ap.add_argument("--fb", nargs="?", const="", default=None, metavar="MESSAGE")
+    ap.add_argument("--safe-fb", metavar="FILE", help="pre-draw the 'Safe to unplug' screen as raw framebuffer bytes")
     ap.add_argument("--boot", action="store_true", help="show startup progress until the essentials are up")
     a = ap.parse_args(argv)
     if a.tga:
         save_tga(Path(a.tga))
     if a.png:
         render(1920, 1080, "Starting…").save(a.png)
+    if a.safe_fb:
+        img = render(1280, 720, steps=[("ok", "SpaCast is off. Safe to unplug."), ("ok", "Plug back in to start again.")], progress=1.0)
+        to_framebuffer(img=img, out=a.safe_fb)
     if a.boot:
         return boot()
     if a.fb is not None:

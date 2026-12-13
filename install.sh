@@ -133,6 +133,8 @@ EOF
 
 install -m 0755 -o root -g root "$APP/bin/spa-admin" /usr/local/sbin/spa-admin
 install -m 0755 -o root -g root "$APP/bin/spa-hotspot" /usr/local/sbin/spa-hotspot
+mkdir -p /usr/lib/systemd/system-shutdown
+install -m 0755 -o root -g root "$APP/system/spacast-shutdown-hook" /usr/lib/systemd/system-shutdown/spacast-safe
 install -m 0755 -o root -g root "$APP/system/spotify-event.sh" /usr/local/bin/spa-spotify-event
 render "$APP/system/sudoers" /tmp/spa-sudoers
 visudo -cf /tmp/spa-sudoers >/dev/null && install -m 0440 /tmp/spa-sudoers /etc/sudoers.d/spa-media-manager
@@ -248,6 +250,29 @@ fi
 
 # Automatic security updates.
 dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------------- faster boot
+# Turn off things SpaCast never uses. Each one is listed in /etc/spacast-trimmed so
+# `sudo spa-admin untrim` can turn them back on. SPA_TRIM=0 skips this.
+if [ "${SPA_TRIM:-1}" = 1 ]; then
+  say "Faster boot: turning off unused services"
+  touch /etc/spacast-trimmed
+  for u in NetworkManager-wait-online.service ModemManager.service bluetooth.service hciuart.service \
+           triggerhappy.service triggerhappy.socket cups.service cups-browsed.service cups.socket cups.path \
+           man-db.timer e2scrub_reap.service keyboard-setup.service; do
+    if systemctl is-enabled --quiet "$u" 2>/dev/null; then
+      systemctl disable --now "$u" >/dev/null 2>&1 && { grep -qx "$u" /etc/spacast-trimmed || echo "$u" >> /etc/spacast-trimmed; echo "  off: $u"; }
+    fi
+  done
+  # Nothing waits for the network at boot: SpaCast works offline and connects when it can.
+  systemctl mask NetworkManager-wait-online.service >/dev/null 2>&1 || true
+fi
+CONFIGTXT_T=""; for c in /boot/firmware/config.txt /boot/config.txt; do [ -f "$c" ] && { CONFIGTXT_T=$c; break; }; done
+if [ "${SPA_TRIM:-1}" = 1 ] && [ -n "$CONFIGTXT_T" ]; then
+  # No boot delay, no Bluetooth chip (SpaCast doesn't use it; frees the fast serial port).
+  grep -q '^boot_delay=' "$CONFIGTXT_T" || echo "boot_delay=0" >> "$CONFIGTXT_T"
+  grep -q '^dtoverlay=disable-bt' "$CONFIGTXT_T" || echo "dtoverlay=disable-bt" >> "$CONFIGTXT_T"
+fi
 
 # ---------------------------------------------------------------- boot splash
 # SpaCast logo from power-on to the player, and no Linux text on the TV.
