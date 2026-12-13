@@ -80,3 +80,15 @@ of album C. Type it on the phone keypad.
 
 Picks per phone per hour, skip votes needed, a join code shown on the TV, line order (most votes or
 first come), and what plays when nobody picked (shuffle or favorites).
+
+## Demo library
+
+No music handy? Set the source to **Demo library** (Owner → Music source, or `JUKEBOX_SOURCE=demo`):
+320 made-up albums with printed labels and short tunes, enough to fill both carousel rings.
+
+## The mechanism
+
+Like the real changers: the CDs stand on edge in a carousel at the back (a second ring stacks on
+top past ~200 albums). A C-shaped grabber closes on the disc's edge from both sides, lifts it out,
+swings it forward over its pivot and rolls it flat onto the turntable in front. The pivot has two
+axes (swing and roll) and the arm slides out to reach the upper ring.

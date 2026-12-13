@@ -183,3 +183,29 @@ def test_pick_by_page_and_number_api(b):
     assert c.post("/api/selection/flip", json={"delta": 1}).json()["page"] == 1
     r = c.post("/api/pick", json={"page": 1, "n": 3}).json()
     assert r["song"]["id"] == "s22"
+
+
+def test_demo_library_has_labels_and_tunes(tmp_path, monkeypatch):
+    from jukebox import config as jcfg
+    from jukebox.sources.demo import Demo
+
+    monkeypatch.setattr(jcfg, "DATA_DIR", tmp_path)
+    d = Demo()
+    albums = d.albums()
+    assert len(albums) == 320
+    art, kind = d.art(albums[0]["id"], 128)
+    assert kind == "image/png" and art[:4] == b"\x89PNG"
+    song = d.album_songs(albums[0]["id"])[0]
+    assert d.file(song["id"]).read_bytes()[:4] == b"RIFF"
+    assert d.category_songs("genre:Christmas")
+
+
+def test_share_names_from_folders():
+    from jukebox.sources.remote import parse_name
+
+    n = parse_name("Elvis Presley/Elvis Is Back!/03 - Fever.mp3")
+    assert (n["artist"], n["album"], n["track"], n["title"]) == ("Elvis Presley", "Elvis Is Back!", 3, "Fever")
+    n = parse_name("Compilations/Christmas Hits/07 Bing Crosby - White Christmas.flac")
+    assert n["artist"] == "Bing Crosby" and n["title"] == "White Christmas"
+    n = parse_name("Ray Charles - Genius/01 What'd I Say.m4a")
+    assert n["album_artist"] == "Ray Charles" and n["album"] == "Genius"

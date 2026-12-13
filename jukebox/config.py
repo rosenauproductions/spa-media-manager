@@ -15,13 +15,20 @@ ART_CACHE = DATA_DIR / "art"
 
 DEFAULTS: dict = {
     "name": "Jukebox",
-    # Where the music comes from. "jellyfin" or "folder".
+    # Where the music comes from: "jellyfin", "folder" (also a USB drive or mounted share), "smb",
+    # "gdrive", "kodi", "tv" (music on the TV itself or a USB stick in it) or "demo".
     "source": {
         "kind": os.environ.get("JUKEBOX_SOURCE", "jellyfin"),
         "jellyfin_url": os.environ.get("JELLYFIN_URL", ""),
         "jellyfin_api_key": os.environ.get("JELLYFIN_API_KEY", ""),
         "jellyfin_user": os.environ.get("JELLYFIN_USER", ""),  # name; empty = first admin
         "folder": os.environ.get("JUKEBOX_FOLDER", ""),
+        # Kodi's web remote
+        "kodi_url": os.environ.get("KODI_URL", ""), "kodi_user": "", "kodi_pass": "",
+        # a Windows/NAS share (SMB): computer, user, password, share/folder
+        "share_host": "", "share_user": "", "share_pass": "", "share_path": "",
+        # a Google Drive folder (read-only), token from `rclone authorize "drive"`
+        "drive_token": "", "drive_folder": "",
     },
     # The owner's PIN for the admin page (empty = set on first visit).
     "admin_pin": os.environ.get("JUKEBOX_ADMIN_PIN", ""),

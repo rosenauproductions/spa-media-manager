@@ -209,7 +209,7 @@
     $('screens').textContent = s.screens.length ? 'Paired: ' + s.screens.map((x) => x.name).join(', ') : 'No TVs yet. The first TV pairs by itself.';
     const se = st.session; $('sess-state').textContent = se.active ? `Running: ${Math.ceil(se.left / 60)} min left (${se.phase})` : 'No session running';
   }
-  function kindFields() { const f = $('s-kind').value === 'folder'; $('jf-fields').classList.toggle('hidden', f); $('folder-field').classList.toggle('hidden', !f); }
+  function kindFields() { const k = $('s-kind').value; $('jf-fields').classList.toggle('hidden', k !== 'jellyfin'); $('folder-field').classList.toggle('hidden', k !== 'folder'); }
   $('s-kind').onchange = kindFields;
   $('cards-save').onclick = safe(async () => {
     await post('/api/admin/settings', { cards: $('cards-on').checked });
