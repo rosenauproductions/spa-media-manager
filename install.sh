@@ -48,8 +48,7 @@ if [ "${SPA_SPOTIFY:-1}" = 1 ] && ! dpkg -s raspotify >/dev/null 2>&1; then
   curl -fsSL https://dtcooper.github.io/raspotify/install.sh | sh || echo "raspotify install failed; Spotify will be unavailable."
 fi
 
-# AirPlay out (OwnTone: plays SpaCast music to Sonos/HomePod/AirPlay speakers) and
-# AirPlay in (shairport-sync: SpaCast shows up as an AirPlay speaker). SPA_AIRPLAY=0 to skip.
+# AirPlay out (OwnTone: plays SpaCast music to Sonos/HomePod/AirPlay speakers). SPA_AIRPLAY=0 to skip.
 if [ "${SPA_AIRPLAY:-1}" = 1 ]; then
   if ! dpkg -s owntone >/dev/null 2>&1; then
     say "Installing OwnTone (AirPlay speakers, incl. Sonos)"
@@ -61,7 +60,8 @@ if [ "${SPA_AIRPLAY:-1}" = 1 ]; then
       (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y owntone) || echo "OwnTone install failed; AirPlay speakers unavailable for now."
     fi
   fi
-  if ! dpkg -s shairport-sync >/dev/null 2>&1; then
+  # Optional: SPA_AIRPLAY_IN=1 also makes SpaCast an AirPlay speaker (receiver). Off by default.
+  if [ "${SPA_AIRPLAY_IN:-0}" = 1 ] && ! dpkg -s shairport-sync >/dev/null 2>&1; then
     say "Installing shairport-sync (SpaCast as an AirPlay speaker)"
     DEBIAN_FRONTEND=noninteractive apt-get install -y shairport-sync || echo "shairport-sync install failed."
   fi

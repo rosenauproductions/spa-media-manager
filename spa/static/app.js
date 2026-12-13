@@ -599,8 +599,6 @@ VIEWS.speakers = async (v) => {
     sonosList, out.last_error ? h("p", { class: "small warn" }, out.last_error) : null,
     h("p", { class: "small muted" }, "Tip: pick a Sonos speaker under AirPlay or under Sonos (direct), not both. AirPlay usually starts faster."),
     isAdmin() ? null : h("p", { class: "small muted" }, "Only admins can change the primary speakers.")));
-  v.append(h("div", { class: "card" }, h("h2", {}, "Play to SpaCast from a phone"),
-    h("p", {}, "SpaCast is an AirPlay speaker named “SpaCast”. On an iPhone, iPad or Mac, choose it from the AirPlay menu. SpaCast's own music pauses while someone plays to it.")));
   if (spot) {
     const nameIn = h("input", { type: "text", value: spot.name });
     v.append(h("div", { class: "card" }, h("h2", {}, "Spotify"),
