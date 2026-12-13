@@ -91,6 +91,80 @@ async function safeUnplug() {
   setTimeout(step, 3000);
   return close;
 }
+// Update progress: the same live data as the TV's update screen, until the Pi stops answering
+// (the web app restarts near the end, or a reboot), then waits for it to come back and says how it went.
+async function updateProgress(started) {
+  const t0 = started || Date.now() / 1000;
+  const head = h("p", {}, "Starting the update…");
+  const bar = progressBar(); bar.set(0.03);
+  const steps = h("div", { class: "small", style: "display:grid;grid-template-columns:1fr 1fr;gap:2px 16px;margin:8px 0" });
+  const commits = h("ul", { class: "small muted", style: "margin:4px 0 8px 18px;padding:0" });
+  const log = h("pre", { class: "small", style: "max-height:220px;overflow:auto;white-space:pre-wrap;background:var(--bg);padding:8px;border-radius:8px;margin:0" });
+  let stop = false;
+  const close = modal((c) => [h("h2", {}, "⟳ Updating SpaCast"), head, bar, steps, commits,
+    h("details", {}, h("summary", { class: "small muted" }, "Details (what the update is printing)"), log),
+    h("div", { class: "row end" }, btn("Close", () => { stop = true; c(); }))]);
+  const mark = { ok: "✓", wait: "○", warn: "!", off: "–", info: "•" };
+  let lost = 0, sawRunning = false;
+  const step = async () => {
+    if (stop) return;
+    let r = null;
+    try { r = await fetch("/api/system/update-status", { cache: "no-store", headers: { "X-Spa": "1" }, signal: AbortSignal.timeout(4000) }).then((x) => x.ok ? x.json() : null); }
+    catch (e) { r = null; }
+    if (!r) {
+      lost = lost || Date.now();
+      const secs = Math.round((Date.now() - lost) / 1000);
+      head.innerHTML = ""; head.append(h("b", {}, "SpaCast is restarting… "), h("span", { class: "muted" }, `waiting for it to come back (${secs}s)`));
+      if (secs > 240) { head.textContent = "It's taking longer than usual. Check the TV, or reload this page in a minute."; return; }
+      return setTimeout(step, 2000);
+    }
+    lost = 0;
+    if (r.running) {
+      sawRunning = true;
+      const st = r.status || {};
+      head.innerHTML = ""; head.append(h("b", {}, st.step || "Working…"), st.n ? h("span", { class: "muted" }, ` · step ${st.n} of ${st.total}`) : "");
+      bar.set(r.progress || 0.03);
+      steps.innerHTML = ""; (r.steps || []).forEach(([s, t]) => steps.append(h("div", { class: s === "warn" ? "warn" : s === "wait" ? "muted" : "" }, `${mark[s] || "•"} ${t}`)));
+      if ((st.commits || []).length && !commits.childElementCount) st.commits.forEach((c) => commits.append(h("li", {}, c)));
+      const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+      log.textContent = r.log || ""; if (atEnd) log.scrollTop = log.scrollHeight;
+      return setTimeout(step, 2000);
+    }
+    const last = r.last;
+    if (last && last.finished >= t0 - 5) {
+      bar.set(1); steps.innerHTML = "";
+      head.innerHTML = "";
+      if (last.ok) head.append(h("b", { class: "ok" }, last.changes === 0 ? "✅ Already up to date." : `✅ Updated: version ${last.from} → ${last.to}`),
+        h("span", { class: "muted" }, ` (${Math.max(1, Math.round((last.finished - last.started) / 60))} min)`));
+      else head.append(h("b", { class: "bad" }, `Update stopped at “${last.step || "?"}”. Nothing is lost; the details below say why.`));
+      if (!last.ok && r.log) log.textContent = r.log;
+      head.append(h("div", { class: "small muted" }, "Reload the page to see the new version's changes.", " ", btn("Reload", () => location.reload())));
+      return;
+    }
+    if (!sawRunning && Date.now() / 1000 - t0 < 30) return setTimeout(step, 1500);  // not started yet
+    head.textContent = "The update finished."; bar.set(1);
+  };
+  setTimeout(step, 1000);
+  return close;
+}
+// Reboot: say what's happening until SpaCast answers again.
+async function rebootWatch() {
+  const msg = h("p", {}, "Rebooting… the TV shows the SpaCast logo while it starts.");
+  const bar = progressBar(); bar.set(0.03);
+  modal(() => [h("h2", {}, "⟳ Rebooting"), msg, bar]);
+  const t0 = Date.now(); let wentDown = false;
+  const step = async () => {
+    const secs = (Date.now() - t0) / 1000;
+    const up = await fetch("/api/me", { cache: "no-store", signal: AbortSignal.timeout(2000) }).then((x) => x.ok).catch(() => false);
+    if (!up) wentDown = true;
+    bar.set(Math.min(0.95, secs / 90));
+    if (up && wentDown) { msg.innerHTML = ""; msg.append(h("b", { class: "ok" }, `✅ SpaCast is back (${Math.round(secs)} s).`)); bar.set(1); setTimeout(() => location.reload(), 2500); return; }
+    msg.textContent = wentDown ? `Starting up… ${Math.round(secs)} s` : "Shutting down the old session…";
+    if (secs > 300) { msg.textContent = "It's taking a while. Check the TV, then reload this page."; return; }
+    setTimeout(step, 2000);
+  };
+  setTimeout(step, 3000);
+}
 function fmtUptime(s) {
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${hh}h` : hh ? `${hh}h ${mm}m` : `${mm} min`;
@@ -1294,8 +1368,9 @@ VIEWS.admin = async (v) => {
           else updOut.append(h("div", {}, `${r.behind} update(s) available:`), h("ul", {}, r.changes.map((c) => h("li", {}, c))));
         }), btn("Update now", async () => {
           if (!(await confirmBox("Download and install the newest version? Music and screen restart briefly.", "Update"))) return;
-          await act(() => api("/api/system/update", { body: {} }), "Updating… the page reloads in about a minute");
-          setTimeout(() => location.reload(), 60000);
+          const t0 = Date.now() / 1000;
+          await act(() => api("/api/system/update", { body: {} }));
+          updateProgress(t0);
         }, "primary")), updOut),
       h("div", { class: "card" }, h("h2", {}, "Music output"),
         field("Built-in music output", card),
@@ -1318,7 +1393,7 @@ VIEWS.admin = async (v) => {
         h("p", { class: "small" }, Object.entries(sys.services).map(([k, on]) => h("span", { class: "pill " + (on ? "on" : "off"), style: "margin-right:6px" }, `${k} ${on ? "running" : "stopped"}`))),
         h("div", { class: "row" },
           btn("Restart screen player", () => act(() => api("/api/system/restart-player", { body: {} }), "Restarted")),
-          btn("Reboot", async () => { if (await confirmBox("Reboot the Pi?", "Reboot")) act(() => api("/api/system/reboot", { body: {} }), "Rebooting"); }),
+          btn("Reboot", async () => { if (await confirmBox("Reboot the Pi?", "Reboot")) { await act(() => api("/api/system/reboot", { body: {} })); rebootWatch(); } }),
           btn("⏻ Shut down to unplug safely", safeUnplug, "danger"))));
   }
 

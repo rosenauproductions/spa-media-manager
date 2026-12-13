@@ -38,7 +38,21 @@ say() {
   STEP_N=$((STEP_N + 1))
   update_status "step=$*" "n=$STEP_N" "total=$STEP_TOTAL"
 }
-if [ "$MODE" = update ]; then trap 'rm -f "$UPDATE_STATUS"' EXIT; fi
+finish_update() {  # keep how the last update went for the Admin page, then drop the live status
+  local code=$?
+  python3 - "$UPDATE_STATUS" "$SPA_DATA/state/last-update.json" "$code" <<'PY' 2>/dev/null || true
+import json, sys, time
+src, out, code = sys.argv[1], sys.argv[2], int(sys.argv[3])
+try:
+    d = json.load(open(src))
+except Exception:
+    d = {}
+d.update(finished=int(time.time()), ok=code == 0, code=code)
+json.dump(d, open(out, "w"))
+PY
+  rm -f "$UPDATE_STATUS"
+}
+if [ "$MODE" = update ]; then trap finish_update EXIT; fi
 render() {  # render TEMPLATE DEST
   sed -e "s|@USER@|$SPA_USER|g" -e "s|@APP@|$APP|g" -e "s|@DATA@|$SPA_DATA|g" \
       -e "s|@STREAM_PORT@|$STREAM_PORT|g" "$1" > "$2"
@@ -165,7 +179,7 @@ render "$APP/system/sudoers" /tmp/spa-sudoers
 visudo -cf /tmp/spa-sudoers >/dev/null && install -m 0440 /tmp/spa-sudoers /etc/sudoers.d/spa-media-manager
 
 # ---------------------------------------------------------------- audio: 3.5 mm jack by default
-say "Audio: music to the 3.5 mm jack"
+say "Audio: music output (keeps your choice: jack, HDMI or USB)"
 CONFIG_TXT=/boot/firmware/config.txt; [ -f "$CONFIG_TXT" ] || CONFIG_TXT=/boot/config.txt
 if [ -f "$CONFIG_TXT" ] && ! grep -q '^dtparam=audio=on' "$CONFIG_TXT"; then
   echo 'dtparam=audio=on' >> "$CONFIG_TXT"

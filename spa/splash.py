@@ -320,6 +320,9 @@ def main(argv=None) -> int:
     if a.boot:
         return boot()
     if a.fb is not None:
+        if a.fb == "auto" and update_status():
+            return 0  # the player is back in a moment with the update screen; the raw framebuffer
+            #           picture can come out the wrong shape while the TV is between modes
         if a.fb == "auto" and _uptime() < 120 and not MESSAGE_FILE.exists():
             # just after the startup progress: keep showing it rather than jump to a plain splash
             steps, _, _ = boot_steps(999)

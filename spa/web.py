@@ -1168,6 +1168,27 @@ def system_diagnostics():
                     headers={"Content-Disposition": f'attachment; filename="spacast-diagnostics-{stamp}.txt"'})
 
 
+@app.get("/api/system/update-status")
+def system_update_status():
+    """Live progress of a running update (same data as the TV's update screen) plus how the last one went."""
+    from . import splash
+
+    st = splash.update_status()
+    out: dict = {"running": st is not None, "status": st, "stats": splash.system_stats() if st else None,
+                 "version": sysinfo.version(), "log": ""}
+    if st:
+        steps, prog = splash.update_steps(st, out["stats"])
+        out.update(progress=prog, steps=steps)
+        try:
+            r = subprocess.run(["journalctl", "-u", "spa-update", "--since", f"@{int(st.get('started') or 0)}",
+                                "-n", "40", "--no-pager", "-o", "cat"], capture_output=True, text=True, timeout=5)
+            out["log"] = (r.stdout or "")[-4000:]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    out["last"] = config.read_json(config.STATE_DIR / "last-update.json", None)
+    return out
+
+
 @app.get("/api/system/check-update")
 def system_check_update():
     return sysinfo.check_for_update()
@@ -1479,7 +1500,7 @@ async def restore(file: UploadFile = File(...)):
 
 class _QuietPolls:
     """Keep the journal readable (and the SD card happy): skip the every-2-seconds status polls."""
-    NOISY = ("/api/music/status", "/api/system/health", "/api/music/history", "/api/signage/display")
+    NOISY = ("/api/music/status", "/api/system/health", "/api/music/history", "/api/signage/display", "/api/system/update-status")
 
     def filter(self, record) -> bool:
         msg = record.getMessage()
