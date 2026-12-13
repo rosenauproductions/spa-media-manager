@@ -242,10 +242,38 @@ fi
 # Automatic security updates.
 dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 || true
 
-# Never let the Linux console blank the TV (shows if the screen player restarts).
-for c in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
-  if [ -f "$c" ] && ! grep -q consoleblank= "$c"; then sed -i '1 s/$/ consoleblank=0/' "$c"; break; fi
-done
+# ---------------------------------------------------------------- boot splash
+# SpaCast logo from power-on to the player, and no Linux text on the TV.
+CMDLINE=""; for c in /boot/firmware/cmdline.txt /boot/cmdline.txt; do [ -f "$c" ] && { CMDLINE=$c; break; }; done
+CONFIGTXT=""; for c in /boot/firmware/config.txt /boot/config.txt; do [ -f "$c" ] && { CONFIGTXT=$c; break; }; done
+if [ -n "$CMDLINE" ] && [ "${SPA_SPLASH:-1}" = 1 ]; then
+  say "Boot logo"
+  mkdir -p /usr/local/share/spacast
+  SPLASH=/usr/local/share/spacast/splash.tga
+  SPA_DATA="$SPA_DATA" "$APP/.venv/bin/python" -m spa.splash --tga "$SPLASH.new" || true
+  if [ -s "$SPLASH.new" ]; then
+    if ! cmp -s "$SPLASH.new" "$SPLASH" || ! grep -q fullscreen_logo=1 "$CMDLINE"; then
+      mv "$SPLASH.new" "$SPLASH"
+      if dpkg -s rpi-splash-screen-support >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y rpi-splash-screen-support >/dev/null 2>&1; then
+        cp "$CMDLINE" "$CMDLINE.spacast-backup"
+        configure-splash "$SPLASH" && echo "Boot logo set (shows from the next reboot)." || {
+          echo "Couldn't set the boot logo; the boot text is still hidden."; cp "$CMDLINE.spacast-backup" "$CMDLINE"; }
+      else
+        echo "rpi-splash-screen-support isn't available; the boot text is still hidden."
+      fi
+    fi
+    rm -f "$SPLASH.new"
+  fi
+  # Hide kernel and systemd messages and the blinking cursor; keep the console off the TV.
+  sed -i '1 s/console=tty1/console=tty3/' "$CMDLINE"
+  for opt in loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 consoleblank=0 logo.nologo; do
+    key=${opt%%=*}
+    [ "$opt" = logo.nologo ] && grep -q fullscreen_logo=1 "$CMDLINE" && continue  # the fullscreen logo replaces the raspberries
+    grep -qE "(^| )$key(=| |$)" "$CMDLINE" || sed -i "1 s/\$/ $opt/" "$CMDLINE"
+  done
+  # No rainbow square at power-on.
+  [ -n "$CONFIGTXT" ] && { grep -q '^disable_splash=' "$CONFIGTXT" || echo "disable_splash=1" >> "$CONFIGTXT"; }
+fi
 
 # ---------------------------------------------------------------- services
 say "Services"
@@ -262,7 +290,9 @@ if [ "$MODE" = update ] && [ -n "${SPA_CHANGED:-}" ] && \
    ! echo "$SPA_CHANGED" | grep -qE 'spa/(player|nowplaying|idlescreen|library|config|sysinfo|media_tools|artwork|music|spotify)\.py|system/spa-player'; then
   echo "Screen player not restarted (no screen changes in this update)."
 else
+  [ "$MODE" = update ] && echo "Updating SpaCast…" > /run/spacast-splash
   systemctl restart spa-player.service
+  rm -f /run/spacast-splash
 fi
 systemctl start spa-hotspot.timer
 for s in spa-remote spa-remote-quick; do systemctl is-enabled --quiet $s 2>/dev/null && systemctl restart $s || true; done

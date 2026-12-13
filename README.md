@@ -137,6 +137,7 @@ An update pulls the newest version from GitHub, refreshes Python packages (inclu
 
 ## 9. Troubleshooting
 
+- **Boot logo:** the TV shows the SpaCast logo from power-on, during restarts and updates, and while rebooting; Linux boot text is hidden. To turn it off, install with `SPA_SPLASH=0`.
 - **Admin → Logs → Download report** saves one text file with health, all logs and warnings (secrets masked). Over SSH: `sudo spa-admin diag > ~/spacast-report.txt`.
 - **Admin → Logs** shows each service's log. Over SSH: `journalctl -u spa-web -u spa-player -u mpd -e`.
 - No sound from the jack: Admin → Music output → choose `Headphones`. If it hisses, a cheap USB sound card sounds better; pick it there.
