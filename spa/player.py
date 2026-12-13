@@ -17,12 +17,15 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
-from . import config, idlescreen, library, nowplaying, sysinfo
+from . import config, idlescreen, library, nowplaying, splash, sysinfo
 
 log = logging.getLogger("spa.player")
 MAX_VIDEO_SECONDS = 6 * 3600
 IDLE_IMAGE = config.STATE_DIR / "idle.png"
+SPLASH_IMAGE = Path("/dev/shm/spacast-splash.png") if Path("/dev/shm").is_dir() else config.STATE_DIR / "splash.png"
+BOOT_DONE = Path("/dev/shm/spacast-boot-shown")
 OVERLAY_RAW = config.STATE_DIR / "overlay.bgra"
 CORNERS = ("tl", "tr", "bl", "br")
 
@@ -352,6 +355,40 @@ class Player:
         w, h = self.prop("osd-width"), self.prop("osd-height")
         return f"{w}x{h}" if w and h else None
 
+    # --- startup screen (drawn by mpv, so it's always the right size and colours) ---
+    def show_splash(self, img) -> None:
+        img.save(SPLASH_IMAGE)
+        self.mpv.command("set_property", "image-display-duration", "inf")
+        self.mpv.command("set_property", "loop-file", "no")
+        self.mpv.command("loadfile", str(SPLASH_IMAGE), "replace")
+
+    def startup_screen(self, limit: float = 45) -> None:
+        """First start after power-on: logo + progress + what's starting, until the essentials
+        are up. Any later start (update, settings change): a moment of the plain splash."""
+        size = self.screen_size() or "1920x1080"
+        w, h = (int(x) for x in size.split("x"))
+        if BOOT_DONE.exists() or splash._uptime() > 300:
+            self.show_splash(splash.render(w, h, "Starting…"))
+            return
+        t0, shown = time.time(), 0.0
+        while not self.stopping:
+            elapsed = time.time() - t0
+            steps, prog, done = splash.boot_steps(elapsed)
+            shown = max(shown, prog)
+            finished = (done and elapsed > 3) or elapsed > limit
+            if finished:
+                steps = [(("ok" if t == "Screen" else s), t) for s, t in steps]
+                shown = 1.0
+            self.show_splash(splash.render(w, h, steps=steps, progress=shown))
+            if finished:
+                break
+            time.sleep(1)
+        try:
+            BOOT_DONE.touch()
+        except OSError:
+            pass
+        time.sleep(1.5)
+
     # --- FPS meter ---
     def prop(self, name: str):
         try:
@@ -496,6 +533,11 @@ class Player:
         signal.signal(signal.SIGTERM, self.shutdown)
         signal.signal(signal.SIGINT, self.shutdown)
         failures: dict[str, int] = {}
+        try:
+            self.ensure_mpv()
+            self.startup_screen()
+        except Exception as e:  # never block playback on the startup screen
+            log.warning("startup screen: %s", e)
         while not self.stopping:
             try:
                 self.ensure_mpv()

@@ -1,6 +1,6 @@
 [Unit]
 Description=SpaCast screen player (HDMI; video sound off unless turned on)
-After=systemd-user-sessions.service spa-boot.service
+After=systemd-user-sessions.service
 Conflicts=getty@tty1.service
 
 [Service]
@@ -8,9 +8,8 @@ User=@USER@
 SupplementaryGroups=video render input tty
 EnvironmentFile=/etc/spa-media-manager.env
 WorkingDirectory=@APP@
-# The SpaCast splash covers the screen whenever the player isn't drawing (start, stop, reboot).
-ExecStartPre=-@APP@/.venv/bin/python -m spa.splash --fb auto
 ExecStart=@APP@/.venv/bin/python -m spa.player
+# While the player is stopped (update, reboot), show the splash on the plain screen.
 ExecStopPost=-@APP@/.venv/bin/python -m spa.splash --fb auto
 Restart=always
 RestartSec=3

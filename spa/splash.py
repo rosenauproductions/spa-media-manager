@@ -78,6 +78,21 @@ def _rgb565(img: Image.Image) -> bytes:
     return Image.merge("LA", (low, high)).tobytes()
 
 
+def _screen_mode(fb_w: int, fb_h: int) -> tuple[int, int]:
+    """The resolution the TV is showing: the Screen setting if one is chosen, else the framebuffer's."""
+    try:
+        from . import config
+
+        res = (config.load_settings()["signage"].get("resolution") or "auto").split("@")[0]
+        if res != "auto":
+            w, h = (int(x) for x in res.split("x"))
+            if w <= fb_w and h <= fb_h:
+                return w, h
+    except Exception:
+        pass
+    return fb_w, fb_h
+
+
 def _fb_info(fb: str) -> tuple[int, int, int, int]:
     base = Path("/sys/class/graphics") / Path(fb).name
     w, h = (int(x) for x in (base / "virtual_size").read_text().strip().split(","))
@@ -93,7 +108,13 @@ def to_framebuffer(message: str = "", fb: str = "/dev/fb0", img: Image.Image | N
         w, h, bpp, stride = _fb_info(fb)
     except (OSError, ValueError):
         return False
-    img = img.resize((w, h)) if img is not None else render(w, h, message)
+    # The framebuffer is sized for the boot mode (often 1080p), but the TV may be showing a
+    # smaller mode set later (e.g. 720p): only the top-left part is visible then. Draw the
+    # picture at the size that's actually on screen, in that corner.
+    mw, mh = _screen_mode(w, h)
+    pic = img.resize((mw, mh)) if img is not None else render(mw, mh, message)
+    img = Image.new("RGB", (w, h), BG)
+    img.paste(pic, (0, 0))
     if bpp == 32:
         raw = img.convert("RGBX").tobytes("raw", "BGRX")
         row = w * 4
