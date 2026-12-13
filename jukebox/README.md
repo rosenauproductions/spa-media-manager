@@ -94,6 +94,16 @@ The track moves the chosen disc to the front. A C-shaped grabber closes on the d
 swings it forward over its pivot and rolls it flat onto the turntable in front. The pivot has two
 axes (swing and roll) and the arm slides in and out as it swings.
 
+## Install on a Windows PC (no Docker)
+
+Open PowerShell as administrator and run:
+
+    irm https://raw.githubusercontent.com/rosenauproductions/spa-media-manager/jukebox/jukebox/install-windows.ps1 | iex
+
+It installs Python 3.12 if needed, puts the jukebox in C:\ProgramData\Jukebox, starts it with
+Windows (scheduled task "Jukebox Brain"), opens port 8097 in the firewall and prints the addresses
+for your phone and the Fire TV. Run the same line again to update. Log: C:\ProgramData\Jukebox\data\brain.log.
+
 ## Music sources
 
 Owner → Music source:
