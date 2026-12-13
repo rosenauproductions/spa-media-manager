@@ -132,6 +132,17 @@ class Jellyfin(Source):
             return []
         return [song_from(i) for i in items if i.get("Type", "Audio") == "Audio"]
 
+    def category_page(self, cid: str, start: int, n: int):
+        """Just the cards on one page, so a library of thousands of songs answers quickly."""
+        q = {"IncludeItemTypes": "Audio", "Recursive": "true", "SortBy": "AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName",
+             "StartIndex": start, "Limit": n, "EnableTotalRecordCount": "true", "EnableImages": "false"}
+        if cid.startswith("genre:"):
+            q["Genres"] = cid[6:]
+        elif cid != "all":
+            return None
+        r = self._get(f"/Users/{self.user_id()}/Items", q) or {}
+        return [song_from(i) for i in r.get("Items") or []], int(r.get("TotalRecordCount") or 0)
+
     def stream_url(self, song_id: str) -> str:
         """Jellyfin sends the file as it is when the TV can play it, else turns it into MP3."""
         q = urllib.parse.urlencode({

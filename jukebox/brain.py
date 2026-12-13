@@ -66,6 +66,8 @@ class Brain:
         self.rand = random.random
         self.st = config.read_json(STATE, {})
         self._cat_cache: dict[str, tuple[float, list]] = {}
+        self._cat_total: dict[str, tuple[float, int]] = {}
+        self.diag: dict[str, dict] = {}   # TV token -> how fast it draws (memory only)
         for k, v in (("requests", []), ("history", []), ("votes", {}), ("guests", {}), ("picks", {}),
                      ("skip_votes", []), ("commands", []), ("screens", {}), ("pairing", {}),
                      ("session", {}), ("now", None), ("display", {"category": "all", "page": 0, "v": 0})):
@@ -133,12 +135,42 @@ class Brain:
         self._cat_cache[cid] = (now, songs)
         return songs
 
+    def _paged(self, cid: str, want: int, now: float) -> tuple[list[dict], int, int] | None:
+        """One page of a big category straight from the source (Jellyfin with thousands of songs)."""
+        if cid == "favorites" or cid in self._cat_cache:
+            return None
+        get = getattr(self.source(), "category_page", None)
+        if get is None:
+            return None
+        known = self._cat_total.get(cid)
+        p = want % max(1, -(-known[1] // PER_PAGE)) if known and now - known[0] < CATEGORY_CACHE else want
+        got = get(cid, p * PER_PAGE, PER_PAGE)
+        if got is None:
+            return None
+        songs, total = got
+        self._cat_total[cid] = (now, total)
+        pages = max(1, -(-total // PER_PAGE))
+        if p >= pages:
+            p = want % pages
+            songs, total = get(cid, p * PER_PAGE, PER_PAGE)
+        return [brief(x) for x in songs], total, p
+
     def selection(self, page: int | None = None) -> dict:
         d = self.st["display"]
         cid = d.get("category", "all")
+        want = d.get("page", 0) if page is None else page
+        paged = self._paged(cid, want, time.time())
+        if paged:
+            songs_page, total, p = paged
+            pages = max(1, -(-total // PER_PAGE))
+            name = next((c["name"] for c in self.categories() if c["id"] == cid), cid) if cid not in ("all", "favorites") \
+                else {"all": "All songs", "favorites": "Favorites"}[cid]
+            cards = [{"n": i + 1, "song": s} for i, s in enumerate(songs_page)]
+            return {"category": cid, "name": name, "page": p, "pages": pages, "songs": total, "cards": cards,
+                    "v": d.get("v", 0)}
         songs = self.category_songs(cid)
         pages = max(1, -(-len(songs) // PER_PAGE))
-        p = (d.get("page", 0) if page is None else page) % pages
+        p = want % pages
         name = next((c["name"] for c in self.categories() if c["id"] == cid), cid) if cid not in ("all", "favorites") \
             else {"all": "All songs", "favorites": "Favorites"}[cid]
         cards = [{"n": i + 1, "song": s} for i, s in enumerate(songs[p * PER_PAGE:(p + 1) * PER_PAGE])]
@@ -160,6 +192,7 @@ class Brain:
             raise BrainError("Unknown category")
         with self.lock:
             self._cat_cache.pop(cid, None)
+            self._cat_total.pop(cid, None)
             self.st["display"] = {"category": cid, "page": 0, "v": self.st["display"].get("v", 0) + 1, "dir": 1}
             self.save()
         return self.selection()

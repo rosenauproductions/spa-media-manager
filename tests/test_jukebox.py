@@ -285,3 +285,38 @@ def test_tv_own_music(b, monkeypatch):
     assert [s["id"] for s in c.get("/api/albums/A").json()["songs"]] == ["tv1", "tv2"]
     c.post("/api/pick", json={"code": "A2"})
     assert c.post("/api/screen/next", headers=h).json()["now"]["url"] == "local:tv2"
+
+
+def test_big_library_cards_come_one_page_at_a_time(b):
+    """Jellyfin with thousands of songs: the TV's cards ask for one page, never the whole library."""
+    asked = []
+
+    class Big(Fake):
+        def category_page(self, cid, start, n):
+            asked.append((cid, start, n))
+            return [{"id": f"x{i}", "title": f"T{i}", "artist": "A", "album": "B", "album_id": "al0"}
+                    for i in range(start, min(start + n, 12345))], 12345
+
+        def category_songs(self, cid):
+            raise AssertionError("fetched the whole library")
+
+    sources.set_for_tests(Big())
+    sel = b.selection()
+    assert sel["songs"] == 12345 and sel["pages"] == 1235 and sel["cards"][0]["song"]["id"] == "x0"
+    assert b.flip(-1)["page"] == 1234 and b.selection()["cards"][0]["song"]["id"] == "x12340"
+    assert b.card(3, 2)["id"] == "x31"
+    assert all(n == 10 for _, _, n in asked)
+
+
+def test_tv_speed_and_quality(b):
+    from jukebox import server
+    c = TestClient(server.app)
+    pid = c.post("/api/screen/pair", json={"name": "TCL"}).json()["pair_id"]
+    h = {"X-Screen-Token": c.get(f"/api/screen/pair/{pid}").json()["token"]}
+    c.post("/api/screen/progress", headers=h, json={"id": "", "position": 0, "diag": {"fps": 24, "quality": "low", "pick": "auto", "gpu": "Mali-G52", "x": [1]}})
+    assert c.post("/api/admin/login", json={"pin": "4321"}).status_code == 200
+    s = c.get("/api/admin/settings").json()
+    assert s["look"]["follow"] is False and s["look"]["quality"] == "auto"
+    assert s["screens"][0]["diag"] == {"fps": 24, "quality": "low", "pick": "auto", "gpu": "Mali-G52"}
+    assert c.post("/api/admin/settings", json={"look": {"quality": "low"}}).json()["look"]["quality"] == "low"
+    assert c.post("/api/admin/settings", json={"look": {"quality": "ultra"}}).json()["look"]["quality"] == "low"

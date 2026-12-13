@@ -29,11 +29,12 @@ const B = cab.box;
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('gl');
+const IS_TV = /JukeboxTV|Android/.test(navigator.userAgent);
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  // TVs have weak graphics chips: no multisampling there (it costs more than it gives at TV distance)
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: !IS_TV, alpha: true, powerPreference: 'high-performance' });
 } catch (e) { location.replace('/tv?look=classic'); throw e; }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -51,13 +52,61 @@ const key = new THREE.DirectionalLight(0xffe2c0, 1.4);
 key.position.set(1.5, 2.5, 3);
 scene.add(key, new THREE.AmbientLight(0x403028, 0.6));
 
+// ---------- quality: how hard the TV's graphics chip has to work ----------
+// high: sharp, shadows, colored lights. medium: 720 lines. low: 540 lines, no shadows, no colored
+// lights, 30 frames a second. "auto" starts at medium on a TV and steps down if it can't keep up.
+const QUALITY = {
+  high: { lines: 1080, shadows: true, lights: true, fps: 60 },
+  medium: { lines: 720, shadows: true, lights: true, fps: 60 },
+  low: { lines: 540, shadows: false, lights: false, fps: 30 },
+};
+let qualityPick = 'auto', quality = IS_TV ? 'medium' : 'high';
+function applyQuality() {
+  const q = QUALITY[quality];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, q.lines / Math.max(1, innerHeight)));
+  try {   // lamp and fx are made further down; before then there's nothing to switch
+    lamp.castShadow = q.shadows;
+    fx.traverse((o) => { if (o.isPointLight) o.visible = q.lights; });
+  } catch (e) { /* not built yet */ }
+  resize();
+}
+function setQualityPick(pick) {
+  pick = QUALITY[pick] || pick === 'auto' ? pick : 'auto';
+  if (pick === qualityPick) return;
+  qualityPick = pick;
+  quality = pick === 'auto' ? (IS_TV ? 'medium' : 'high') : pick;
+  fpsWatch.since = performance.now();
+  applyQuality();
+}
+const fpsWatch = { frames: 0, t0: 0, fps: 0, since: 0 };
+function watchSpeed(now) {   // frames per second, and "auto" steps down when it's too slow
+  fpsWatch.frames++;
+  if (!fpsWatch.t0) fpsWatch.t0 = fpsWatch.since = now;
+  if (now - fpsWatch.t0 < 2000) return;
+  fpsWatch.fps = Math.round(fpsWatch.frames * 1000 / (now - fpsWatch.t0));
+  fpsWatch.frames = 0; fpsWatch.t0 = now;
+  const cap = QUALITY[quality].fps;
+  if (qualityPick === 'auto' && now - fpsWatch.since > 6000 && fpsWatch.fps < cap * 0.6) {
+    const down = { high: 'medium', medium: 'low' }[quality];
+    if (down) { quality = down; fpsWatch.since = now; applyQuality(); }
+  }
+  core.diag = { fps: fpsWatch.fps, quality, pick: qualityPick, gpu: gpuName(), size: `${renderer.domElement.width}x${renderer.domElement.height}` };
+}
+let gpu = null;
+function gpuName() {
+  if (gpu !== null) return gpu;
+  try { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); }
+  catch (e) { gpu = ''; }
+  return gpu;
+}
+
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
-addEventListener('resize', resize);
+addEventListener('resize', () => applyQuality());
 resize();
 
 // ---------- the box behind the glass ----------
@@ -353,11 +402,13 @@ function setLights(style) {
   fx.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   fx.clear();
   LIGHT_SHOWS[style]();
+  fx.traverse((o) => { if (o.isPointLight) o.visible = QUALITY[quality].lights; });
   strip.visible = style === 'classic';
   lamp.intensity = style === 'dim' ? 1.6 : style === 'classic' ? 4.5 : 3.4;
   fill.intensity = style === 'dim' ? 0.2 : 0.6;
 }
 setLights('bubbler');
+applyQuality();
 
 // ---------- the disc track (a loop like a changer's carousel, stretched) ----------
 // Caseless CDs stand on edge in a track. In the cabinet the track is a half circle in front of the
@@ -370,7 +421,7 @@ const GAP = 0.0062;                    // centre to centre along the track
 const ARC_R = 0.17;                    // the half circle inside the cabinet
 const tray = new THREE.Group();
 inside.add(tray);
-let N = 0, discs = null, cx = 0, cz = 0, discY = 0, legLen = 0.4, PATH = 1;
+let N = 0, slots = 0, discs = null, cx = 0, cz = 0, discY = 0, legLen = 0.4, PATH = 1;
 let trackPos = 0;                      // how far the track has moved (same units as GAP)
 const lifted = new Set();              // discs out of the track (in the grabber / on the turntable)
 const steel = new THREE.MeshStandardMaterial({ color: 0xb9c0c8, metalness: 0.9, roughness: 0.28 });
@@ -453,15 +504,17 @@ function buildTray(albums) {
   }
   // discs
   const cell = makeAtlas(N);
-  const geo = new THREE.CylinderGeometry(RD, RD, THICK, 40, 1);
-  const cells = new Float32Array(N * 2);
-  for (let i = 0; i < N; i++) { cells[i * 2] = i % grid; cells[i * 2 + 1] = Math.floor(i / grid); }
-  geo.setAttribute('cell', new THREE.InstancedBufferAttribute(cells, 2));
+  // only the discs in sight are drawn (a big library has most of its loop behind the wall)
+  const geo = new THREE.CylinderGeometry(RD, RD, THICK, 28, 1);
+  slots = Math.min(N, Math.ceil((Math.PI * ARC_R + 2 * (cz - B.zb + RD)) / GAP) + 12);
+  const cells = new Float32Array(slots * 2);
+  geo.setAttribute('cell', new THREE.InstancedBufferAttribute(cells, 2).setUsage(THREE.DynamicDrawUsage));
   const cap = discMaterial(atlasTex);
-  discs = new THREE.InstancedMesh(geo, [discEdge, cap, cap], N);
-  discs.castShadow = true;
+  discs = new THREE.InstancedMesh(geo, [discEdge, cap, cap], slots);
+  discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  discs.castShadow = true; discs.frustumCulled = false;
   discY = 0.014 + RD;
-  for (let i = 0; i < N; i++) setSlot(i, true);
+  layoutTrack();
   tray.add(discs);
   // paint album pictures into the atlas, a few at a time
   let next = 0;
@@ -470,13 +523,14 @@ function buildTray(albums) {
       const i = next, a = albums[i];
       if (a.has_art === false) continue;
       const img = new Image();
-      img.onload = () => { atlasCtx.drawImage(img, (i % grid) * cell, Math.floor(i / grid) * cell, cell, cell); atlasTex.needsUpdate = true; };
+      img.onload = () => { atlasCtx.drawImage(img, (i % grid) * cell, Math.floor(i / grid) * cell, cell, cell); atlasDirty = true; };
       img.src = core.art(a.id, 64);
     }
     if (next < N) setTimeout(pump, 120);
   };
   pump();
 }
+let atlasDirty = false, atlasAt = 0;   // the big picture sheet is sent to the graphics chip at most every 2 s
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _t = new THREE.Vector3(), _tx = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), _mb = new THREE.Matrix4();
 // a point on the loop, u from the pick-up point (front centre) going round toward +x; also its direction
@@ -495,23 +549,26 @@ function trackPoint(u, out, dir) {
 const uOf = (i) => ((((i * GAP - trackPos) % PATH) + PATH) % PATH);
 function setSlot(i, visible) {
   if (visible) lifted.delete(i); else lifted.add(i);
-  placeDisc(i);
-  discs.instanceMatrix.needsUpdate = true;
-}
-function placeDisc(i) {
-  trackPoint(uOf(i), _p, _t);
-  // the disc's axis runs along the track, so discs stand on edge like records in a rack
-  _tx.crossVectors(_t, UP);
-  _q.setFromRotationMatrix(_mb.makeBasis(_tx, _t, UP));
-  _p.y = discY;
-  const hidden = lifted.has(i) || _p.z < B.zb - RD;   // out of the track, or behind the back wall
-  _s.setScalar(hidden ? 0.0001 : 1);
-  discs.setMatrixAt(i, _m.compose(_p, _q, _s));
+  layoutTrack();
 }
 function layoutTrack() {
   if (!discs) return;
-  for (let i = 0; i < N; i++) placeDisc(i);
-  discs.instanceMatrix.needsUpdate = true;
+  const cells = discs.geometry.attributes.cell, seen = Math.PI * ARC_R / 2 + (cz - B.zb) + RD;
+  let k = 0;
+  for (let i = 0; i < N && k < slots; i++) {
+    const u = uOf(i);
+    if ((u > seen && u < PATH - seen) || lifted.has(i)) continue;   // behind the back wall, or out of the track
+    trackPoint(u, _p, _t);
+    // the disc's axis runs along the track, so discs stand on edge like records in a rack
+    _tx.crossVectors(_t, UP);
+    _q.setFromRotationMatrix(_mb.makeBasis(_tx, _t, UP));
+    _p.y = discY;
+    discs.setMatrixAt(k, _m.compose(_p, _q, _s));
+    cells.setXY(k, i % grid, Math.floor(i / grid));
+    k++;
+  }
+  discs.count = k;
+  discs.instanceMatrix.needsUpdate = true; cells.needsUpdate = true;
 }
 function loadPoint(i, out) {   // where disc i is picked up (the track brings it there)
   return out.set(cx, B.y0 + discY, cz + ARC_R);
@@ -699,9 +756,9 @@ function swapTo(albumId) {
   return job;
 }
 
-// ---------- camera: slow sway so the box feels deep; moves closer while the arm works ----------
+// ---------- camera: stays put; moves closer while the arm works only if the owner turns that on ----------
 let camFocus = 0, camFocusTarget = 0, cardsOn = true;
-const look = { tilt: 10, side: 0, zoom: 1, follow: true };   // the owner sets these from a phone
+const look = { tilt: 10, side: 0, zoom: 1, follow: false, quality: 'auto' };   // the owner sets these from a phone
 function focus(on) { camFocusTarget = on && look.follow ? 1 : 0; }
 function applyLook(l) {
   if (!l) return;
@@ -709,6 +766,7 @@ function applyLook(l) {
   if (!look.follow) camFocusTarget = 0;
   setLights(l.lights);
   setSnow(!!l.snow);
+  setQualityPick(l.quality || 'auto');
 }
 const t0 = performance.now();
 let intro = 0;
@@ -780,6 +838,7 @@ const left = pageMesh(pages[0].t), right = pageMesh(pages[1].t);
 left.position.set(BK.x0 + PW / 2, BK.y0 + PH / 2, BK.z + 0.003);
 right.position.set(BK.x0 + PW * 1.5, BK.y0 + PH / 2, BK.z + 0.003);
 book.add(left, right);
+paint(pages[0], [], 0, { name: 'Loading songs…', page: 0, pages: 1 }); paint(pages[1], [], 1, null);
 const spineLine = new THREE.Mesh(new THREE.BoxGeometry(0.006, PH, 0.006), steel);
 spineLine.position.set(BK.x0 + PW, BK.y0 + PH / 2, BK.z + 0.006); book.add(spineLine);
 // the turning leaf: pivots on the spine, front = old page, back = new page
@@ -819,8 +878,11 @@ async function showSelection(sel, dir) {
   if (fwd) paint(pages[0], cards, 0, sel); else paint(pages[1], cards, 1, sel);
   flipping = false;
 }
+let selRetry = null;
 async function loadSelection(dir) {
-  try { const s = await core.api('/api/selection'); await showSelection(s, dir); } catch (e) { /* later */ }
+  clearTimeout(selRetry);
+  try { const s = await core.api('/api/selection'); await showSelection(s, dir); }
+  catch (e) { selRetry = setTimeout(() => loadSelection(0), 5000); }   // the music source was slow: try again
 }
 function repaintCards() { if (selection) { paint(pages[0], selection.cards, 0, selection); paint(pages[1], selection.cards, 1, selection); } }
 
@@ -912,9 +974,15 @@ window.jukeboxBack = () => { if (cardSel >= 0) { cardSel = -1; repaintCards(); r
 
 // ---------- frame loop ----------
 let lastFrame = 0;
+let lastDraw = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
+  const cap = QUALITY[quality].fps;
+  if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
+  lastDraw = now;
+  watchSpeed(now);
+  if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
   runTweens(now);
   const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000); lastFrame = now;
   if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }

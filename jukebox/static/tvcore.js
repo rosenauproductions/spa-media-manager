@@ -71,7 +71,7 @@
     if (!core.token) return;
     const a = core.audio;
     try {
-      const r = await core.post('/api/screen/progress', { id: core.now ? core.now.song.id : '', position: a.currentTime || 0, state: a.paused ? 'pause' : 'play' });
+      const r = await core.post('/api/screen/progress', { id: core.now ? core.now.song.id : '', position: a.currentTime || 0, state: a.paused ? 'pause' : 'play', diag: core.diag });
       core.brainVolume = r.volume; core.applyVolume();
       for (const c of r.commands) {
         if (c === 'skip') core.playNext();

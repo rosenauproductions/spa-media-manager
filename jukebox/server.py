@@ -275,6 +275,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
+QUALITIES = ("auto", "high", "medium", "low")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
 SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")
 
@@ -288,7 +289,7 @@ def _public_settings() -> dict:
     return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"], "look": s["look"],
             "category": b.st["display"].get("category", "all"),
             "no_repeat_minutes": s["no_repeat_minutes"], "session": b.session_settings(), "hours": b.hours_public(),
-            "screens": [{"id": t[:8], **v} for t, v in b.st["screens"].items()]}
+            "screens": [{"id": t[:8], **v, "diag": b.diag.get(t)} for t, v in b.st["screens"].items()]}
 
 
 @app.get("/api/admin/settings", dependencies=[Depends(admin)])
@@ -333,6 +334,8 @@ def set_settings(body: dict = Body(...)):
         for k in ("follow", "snow"):
             if k in lk:
                 out[k] = bool(lk[k])
+        if lk.get("quality") in QUALITIES:
+            out["quality"] = lk["quality"]
         changes["look"] = out
     if "cards" in body:
         changes["cards"] = bool(body["cards"])
@@ -412,6 +415,9 @@ def screen_next(token: str = Depends(screen)):
 
 @app.post("/api/screen/progress")
 def screen_progress(body: dict = Body(...), token: str = Depends(screen)):
+    d = body.get("diag")
+    if isinstance(d, dict):   # how fast the TV draws: shown to the owner under TVs
+        B().diag[token] = {k: d[k] for k in ("fps", "quality", "pick", "gpu", "size") if k in d and isinstance(d[k], (int, float, str))}
     return B().progress(str(body.get("id", "")), float(body.get("position", 0)), str(body.get("state", "play")))
 
 
