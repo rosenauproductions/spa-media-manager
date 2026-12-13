@@ -72,6 +72,21 @@ def asset_path(asset: dict) -> Path:
     return config.SIGNAGE_DIR / asset["filename"]
 
 
+def variants_dir(asset_id: str) -> Path:
+    return config.SIGNAGE_DIR / ".optimized" / asset_id
+
+
+def play_path(asset: dict, screen: str | None) -> Path:
+    """The file to play: the copy optimized for this screen size if there is one."""
+    if screen and asset.get("kind") == "video":
+        v = (asset.get("variants") or {}).get(screen)
+        if v and v.get("file"):
+            p = variants_dir(asset["id"]) / v["file"]
+            if p.exists():
+                return p
+    return asset_path(asset)
+
+
 # ---------- scheduling ----------
 
 def _parse_hm(s: str) -> dt.time:

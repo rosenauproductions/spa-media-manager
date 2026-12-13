@@ -149,6 +149,7 @@ def delete_asset(asset_id: str | None) -> None:
             p["items"] = [i for i in p.get("items", []) if i["asset_id"] != asset_id]
     library.asset_path(a).unlink(missing_ok=True)
     (config.THUMBS_DIR / f"{asset_id}.jpg").unlink(missing_ok=True)
+    shutil.rmtree(library.variants_dir(asset_id), ignore_errors=True)
 
 
 def run_now() -> None:

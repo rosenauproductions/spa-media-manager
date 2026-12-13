@@ -1,4 +1,5 @@
-"""Signage player: drives one long-running mpv on the HDMI screen, always with audio OFF.
+"""Signage player: drives one long-running mpv on the HDMI screen. Video sound is off unless
+turned on (for all videos or one video); then the music pauses while that video plays.
 
 Run with: python -m spa.player
 """
@@ -144,9 +145,10 @@ def mpv_args(settings: dict) -> list[str]:
         "--idle=yes",
         f"--input-ipc-server={config.MPV_SOCKET}",
         "--fullscreen",
-        # Videos never make sound: music owns the speakers.
-        "--no-audio",
-        "--ao=null",
+        # Video sound is off (aid=no) unless turned on for a video; music owns the speakers.
+        "--aid=no",
+        "--ao=alsa",
+        "--audio-device=alsa/spa_out",
         "--no-osc",
         "--no-input-default-bindings",
         "--input-vo-keyboard=no",
@@ -199,6 +201,7 @@ class Player:
         self.overlay_sig = ""
         self.overlay_check = 0.0
         self.stats_on = False
+        self.paused_for_video: dict | None = None  # what music we paused for a video with sound
         self.nowplaying = nowplaying.Overlay(self)
         self.nowplaying.start_thread()
         self.stats_check = 0.0
@@ -266,6 +269,7 @@ class Player:
         branding = config.load_settings().get("branding", {})
         if not branding.get("overlay"):
             self.clear_overlay()
+        self.resume_music()
         if self.stats_on:
             try:
                 self.mpv.command("osd-overlay", 1, "none", "")
@@ -296,6 +300,62 @@ class Player:
             self.overlay_sig = sig
         except Exception as e:
             log.warning("logo overlay: %s", e)
+
+    # --- video sound ---
+    def wants_sound(self, item: dict) -> bool:
+        if item.get("kind") != "video" or not item.get("has_audio", True):
+            return False
+        if item.get("sound") is not None:
+            return bool(item["sound"])
+        return bool(config.load_settings()["signage"].get("video_sound"))
+
+    def pause_music(self) -> None:
+        """A video with sound is starting: pause SpaCast music and Spotify, remember which."""
+        if self.paused_for_video is not None:
+            return
+        from . import music, spotify
+
+        paused = {"mpd": False, "spotify": False}
+        try:
+            if music.status().get("state") == "play":
+                music.control("pause")
+                paused["mpd"] = True
+        except Exception:
+            pass
+        try:
+            st = spotify.status()
+            if st and st.get("track") and not st.get("paused") and not st.get("stopped"):
+                spotify._call("POST", "/player/pause", timeout=3)
+                paused["spotify"] = True
+        except Exception:
+            pass
+        self.paused_for_video = paused
+
+    def resume_music(self) -> None:
+        if not self.paused_for_video:
+            self.paused_for_video = None
+            return
+        from . import music, spotify
+
+        p, self.paused_for_video = self.paused_for_video, None
+        try:
+            if p.get("mpd") and music.status().get("state") == "pause":
+                music.control("play")
+        except Exception:
+            pass
+        try:
+            if p.get("spotify"):
+                spotify._call("POST", "/player/resume", timeout=3)
+        except Exception:
+            pass
+
+    def screen_size(self) -> str | None:
+        """The TV's resolution as "1280x720", to pick the matching optimized copy."""
+        res = (config.load_settings()["signage"].get("resolution") or "auto").split("@")[0]
+        if res != "auto":
+            return res
+        w, h = self.prop("osd-width"), self.prop("osd-height")
+        return f"{w}x{h}" if w and h else None
 
     # --- FPS meter ---
     def prop(self, name: str):
@@ -383,7 +443,7 @@ class Player:
 
     def play_item(self, item: dict, plan_sig: str, single: bool) -> str:
         """Play one asset. Returns 'done', 'changed' (schedule changed) or 'error'."""
-        path = library.asset_path(item)
+        path = library.play_path(item, self.screen_size())
         if not path.exists():
             log.warning("missing file %s", path)
             return "error"
@@ -396,6 +456,13 @@ class Player:
             m.command("set_property", "image-display-duration", "inf" if single else seconds)
         elif item.get("duration"):
             seconds = float(item["duration"])  # optional cap on how long a video plays
+        sound = self.wants_sound(item)
+        if sound:
+            self.pause_music()
+            m.command("set_property", "volume", float(settings["signage"].get("video_volume", 80)))
+        else:
+            self.resume_music()
+        m.command("set_property", "aid", "auto" if sound else "no")
         m.drain()
         m.command("loadfile", str(path), "replace")
         if not m.wait_event({"start-file"}, 10):

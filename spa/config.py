@@ -43,6 +43,9 @@ DEFAULTS: dict = {
         "renderer": "gpu",
         # Show an FPS / dropped-frames meter in the corner of the TV.
         "show_stats": False,
+        # Video sound: off by default (music owns the speakers). Per video: asset["sound"].
+        "video_sound": False,
+        "video_volume": 80,
         "mpv_extra_args": [],
     },
     # Logo shown on top of videos and pictures (a "bug" like TV channels use).

@@ -52,6 +52,10 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Schedules:** each schedule plays one video playlist on chosen days between two times (an end time before the start time runs overnight). The first matching schedule wins. When nothing matches, the **default playlist** plays. Disabled items and items outside their dates never play.
 
+**Optimize videos for this Pi:** in **Screen → Screen settings**, SpaCast makes a copy of each video that's exactly right for the Pi at each TV resolution you use (720p and 1080p by default): H.264, the TV's size, 30 fps or less, a steady bitrate. The screen plays the copy that matches your TV picture setting. Originals are kept, and a video that's already perfect isn't copied. New uploads are done automatically in the background, using the Pi's hardware encoder.
+
+**Video sound:** off by default, so the music is the only sound. Turn it on for all videos (Screen settings) or for one video (Edit). While a video with sound plays, the music pauses, then picks up again.
+
 **Video tips for a Pi 3:** H.264 MP4 at 1080p or lower, 30 fps or less, plays smoothly. 60 fps is often too much. 4K or HEVC/H.265 will stutter, and the app warns you when a file looks like that. "Download to Pi" automatically picks an H.264 version when a site offers one.
 
 ## 3. At a new location (no known Wi-Fi)

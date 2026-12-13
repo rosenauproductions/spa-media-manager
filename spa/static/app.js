@@ -228,6 +228,42 @@ VIEWS.music = (v) => {
   spotifyCard(v);
 };
 
+// ---------------- Optimize videos for this Pi ----------------
+async function optimizeCard(v, disp) {
+  const card = h("div", { class: "card" });
+  v.append(card);
+  async function draw() {
+    const o = await api("/api/signage/optimize").catch(() => null);
+    if (!o || !card.isConnected) return false;
+    const s = o.settings;
+    const known = [...new Set(["1280x720", "1920x1080", ...s.sizes, ...(disp.resolution && disp.resolution !== "auto" ? [disp.resolution.split("@")[0]] : [])])];
+    const boxes = known.map((k) => { const cb = h("input", { type: "checkbox", checked: s.sizes.includes(k), value: k }); return { k, cb }; });
+    const auto = h("input", { type: "checkbox", checked: s.auto });
+    const keepA = h("input", { type: "checkbox", checked: s.keep_audio });
+    const save = async () => { await api("/api/signage/optimize", { method: "PUT", body: { auto: auto.checked, keep_audio: keepA.checked, sizes: boxes.filter((b) => b.cb.checked).map((b) => b.k) } }).catch((e) => toast(e.message, true)); draw(); };
+    [auto, keepA, ...boxes.map((b) => b.cb)].forEach((el) => (el.onchange = save));
+    const label = (k) => (k === "1280x720" ? "720p" : k === "1920x1080" ? "1080p" : k.replace("x", "×"));
+    const cur = o.current && o.current.id ? h("div", { class: "notice warn" }, `Optimizing “${o.current.name}” for ${label(o.current.size)}: ${o.current.percent || 0}% (${o.current.encoder} encoder)`) : null;
+    card.innerHTML = "";
+    card.append(h("h2", {}, "Optimize videos for this Pi"),
+      h("p", { class: "small muted" }, "SpaCast makes a copy of each video that's exactly right for this Pi at each TV resolution (H.264, the TV's size, 30 fps or less, steady bitrate). The screen plays the copy that matches your TV picture setting. Originals are kept, and downloads give you the original. It runs in the background at low priority" + (o.hardware ? ", using the Pi's hardware encoder." : ".")),
+      h("label", { class: "row" }, auto, "Optimize new videos automatically"),
+      field("Make copies for", h("div", { class: "row", style: "flex-wrap:wrap;gap:14px" }, boxes.map((b) => h("label", { class: "row" }, b.cb, label(b.k))))),
+      h("label", { class: "row small" }, keepA, "Keep the sound track in copies (needed if you turn video sound on)"),
+      cur || "",
+      h("ul", { class: "list small" }, Object.entries(o.sizes).map(([k, x]) => h("li", {}, h("div", { class: "t" }, h("b", {}, label(k)), h("div", { class: "muted" },
+        `${x.ready} of ${x.total} videos ready` + (x.failed ? ` · ${x.failed} failed` : ""))),
+        x.ready === x.total ? h("span", { class: "pill on" }, "✓ ready") : h("span", { class: "pill" }, "working")))),
+      h("p", { class: "small muted" }, `Optimized copies use ${fmtSize(o.bytes)}.` + (o.waiting ? ` ${o.waiting} still to do.` : "")),
+      h("div", { class: "row" },
+        btn("Optimize all now", async () => { await act(() => api("/api/signage/optimize/run", { body: {} }), "Started. Retrying any that failed too"); draw(); }, "primary"),
+        btn("Delete optimized copies", async () => { if (await confirmBox("Delete all optimized copies? The originals stay. (They'll be made again if automatic is on.)")) { await act(() => api("/api/signage/optimize/remove", { body: {} }), "Deleted"); draw(); } }, "sm danger")));
+    return true;
+  }
+  await draw();
+  const t = setInterval(async () => { if (!(await draw())) clearInterval(t); }, 4000);
+}
+
 // ---------------- Spotify (on the Music page) ----------------
 async function spotifyCard(v) {
   const meta = await api("/api/spotify").catch(() => null);
@@ -539,6 +575,9 @@ VIEWS.screen = async (v) => {
             h("div", { class: "small muted" }, [a.enabled ? "Enabled" : "Disabled", a.source, fmtSize(a.size)].filter(Boolean).join(" · ")),
             dateNote ? h("div", { class: "small muted" }, dateNote) : null,
             a.warning ? h("div", { class: "small warn" }, "⚠ " + a.warning) : null,
+            a.kind === "video" ? h("div", { class: "small muted" },
+              Object.keys(a.variants || {}).filter((k) => !(a.variants[k] || {}).error).length ? "⚡ Optimized: " + Object.keys(a.variants).filter((k) => !a.variants[k].error).map((k) => k.split("x")[1] + "p").join(", ") : "",
+              a.sound === true ? " · 🔊 sound on" : "") : null,
             h("div", { class: "row", style: "margin-top:6px" },
               h("label", { class: "row small", title: "Show this on screen" }, h("input", { type: "checkbox", checked: a.enabled, onchange: async (e) => {
                 await api(`/api/signage/assets/${a.id}`, { method: "PUT", body: { enabled: e.target.checked } }); reload(); } }), "On"),
@@ -583,6 +622,11 @@ VIEWS.screen = async (v) => {
     const def = h("select", {}, h("option", { value: "all" }, "All videos & images"), d.playlists.map((p) => h("option", { value: p.id }, p.name)));
     def.value = d.default_playlist || "all";
     const secs = h("input", { type: "number", min: 1, value: d.image_seconds });
+    const vSound = h("select", {}, h("option", { value: "off" }, "Off: music only (recommended)"), h("option", { value: "on" }, "On for all videos (music pauses)"));
+    vSound.value = d.video_sound ? "on" : "off";
+    const vVol = h("input", { type: "range", min: 0, max: 100, value: d.video_volume ?? 80 });
+    const vVolOut = h("span", { class: "small muted" }, `${vVol.value}%`);
+    vVol.oninput = () => (vVolOut.textContent = `${vVol.value}%`);
     const disp = await api("/api/signage/display").catch(() => ({ resolution: "auto", fit: "fit", hwdec: "v4l2m2m-copy", modes: [] }));
     const common = ["1920x1080", "1280x720"];
     const resSel = h("select", {}, h("option", { value: "auto" }, "Auto (the TV's choice)"),
@@ -627,11 +671,14 @@ VIEWS.screen = async (v) => {
     v.append(h("div", { class: "card" }, h("h2", {}, "Screen settings"),
       field("Default playlist (plays when no schedule matches)", def),
       field("Seconds to show each image (unless set per image)", secs),
-      h("p", { class: "small muted" }, "Videos always play silently. Music uses the speakers."),
+      field("Video sound", vSound),
+      field("Video sound volume", h("div", { class: "row" }, h("div", { class: "grow" }, vVol), vVolOut)),
+      h("p", { class: "small muted" }, "Recommended: off, so the music is the only sound. When a video plays with sound, the music pauses and picks up again after it. You can also turn sound on for single videos (Edit on a video). Video sound plays through the built-in output."),
       h("p", { class: "small muted" }, "Your logo and the overlay on top of videos are in Branding."),
       h("div", { class: "row end" }, btn("Save", async () => {
-        await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value } }), "Saved"); reload();
+        await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value, video_sound: vSound.value === "on", video_volume: +vVol.value } }), "Saved"); reload();
       }, "primary"))));
+    optimizeCard(v, disp);
   }
 
   if (sub === "nowplaying") {
@@ -654,6 +701,7 @@ VIEWS.screen = async (v) => {
     const rpm = num("rpm", 2, 60, 1, (v) => `${v} turns a minute`, "Spin speed");
     const hold = num("hold_seconds", -1, 120, 1, (v) => (v < 0 ? "the whole song" : v ? `${v} s` : "hide right away"), "Keep the case and song info on screen after the CD goes back (-1 = the whole song)");
     const opac = num("opacity", 10, 100, 5, (v) => `${v}%`, "Opacity");
+    const back = num("backdrop", 0, 100, 5, (v) => (v ? `${v}%` : "off"), "Darken behind it (contrast for bright videos)");
     const marg = num("margin", 0, 15, 0.5, (v) => `${v}%`, "Distance from the edge");
     const fps = num("fps", 4, 30, 1, (v) => `${v} frames a second`, "Smoothness (lower is lighter on the Pi; 12 is a good balance)");
     const title = chk("show_title", "Song title"), artist = chk("show_artist", "Artist"), album = chk("show_album", "Album"), time = chk("show_time", "Time and progress bar");
@@ -671,7 +719,7 @@ VIEWS.screen = async (v) => {
       clearTimeout(saving);
       saving = setTimeout(async () => {
         await api("/api/signage/nowplaying", { method: "PUT", body: { enabled: on.el.checked, corner, size: size.get(), cd_out: out.get(), spin_seconds: spin.get(), rpm: rpm.get(),
-          hold_seconds: hold.get(), opacity: opac.get(), margin: marg.get(), fps: fps.get(), show_title: title.el.checked, show_artist: artist.el.checked,
+          hold_seconds: hold.get(), opacity: opac.get(), backdrop: back.get(), margin: marg.get(), fps: fps.get(), show_title: title.el.checked, show_artist: artist.el.checked,
           show_album: album.el.checked, show_time: time.el.checked } }).catch((e) => toast(e.message, true));
         refresh();
       }, 250);
@@ -684,7 +732,7 @@ VIEWS.screen = async (v) => {
         h("span", { class: "small muted" }, "Uses the song playing now, or a demo.")),
       field("Corner", cornerBtns), size.row, out.row, spin.row, rpm.row, hold.row,
       h("h3", {}, "Song info"), h("div", { class: "row", style: "flex-wrap:wrap;gap:14px" }, title.row, artist.row, album.row, time.row),
-      h("h3", {}, "Look"), opac.row, marg.row, fps.row,
+      h("h3", {}, "Look"), back.row, opac.row, marg.row, fps.row,
       h("p", { class: "small muted" }, "Album covers come from a cover.jpg / folder.jpg in the album's folder, the picture inside the song file, or Spotify. Web radio shows your logo.")));
   }
 
@@ -756,7 +804,12 @@ VIEWS.screen = async (v) => {
     const dur = h("input", { type: "number", min: 0, value: a.duration || "" , placeholder: a.kind === "image" ? String(d.image_seconds) : "full" });
     const sd = h("input", { type: "date", value: a.start_date || "" }), ed = h("input", { type: "date", value: a.end_date || "" });
     const en = h("input", { type: "checkbox", checked: a.enabled });
+    const snd = h("select", {}, h("option", { value: "" }, `Use the default (${d.video_sound ? "on" : "off"})`), h("option", { value: "on" }, "On: play its sound (music pauses)"), h("option", { value: "off" }, "Off: silent"));
+    snd.value = a.sound === true ? "on" : a.sound === false ? "off" : "";
+    const vars = Object.entries(a.variants || {}).map(([k, x]) => `${k.split("x")[1]}p ${x.error ? "⚠ failed" : x.original ? "✓ (original is perfect)" : "✓"}`).join(" · ");
     modal((close) => [h("h2", {}, "Edit"), field("Name", name),
+      a.kind === "video" && a.has_audio !== false ? field("Sound", snd) : null,
+      a.kind === "video" && vars ? h("p", { class: "small muted" }, "Optimized copies: " + vars) : null,
       field(a.kind === "image" ? "Seconds on screen (blank = default)" : "Stop after seconds (blank = play the whole video)", dur),
       h("div", { class: "row" }, h("div", { class: "grow" }, field("Show from (optional)", sd)), h("div", { class: "grow" }, field("Until (optional)", ed))),
       h("label", { class: "row" }, en, "Enabled"),
@@ -765,7 +818,8 @@ VIEWS.screen = async (v) => {
         btn("Delete", async () => { if (await confirmBox(`Delete ${a.name}?`)) { await api(`/api/signage/assets/${a.id}`, { method: "DELETE" }); close(); reload(); } }, "danger"),
         h("span", { class: "grow" }), btn("Cancel", close),
         btn("Save", async () => { await act(() => api(`/api/signage/assets/${a.id}`, { method: "PUT",
-          body: { name: name.value, duration: dur.value ? +dur.value : null, start_date: sd.value, end_date: ed.value, enabled: en.checked } }), "Saved"); close(); reload(); }, "primary"))]);
+          body: { name: name.value, duration: dur.value ? +dur.value : null, start_date: sd.value, end_date: ed.value, enabled: en.checked,
+            sound: snd.value === "on" ? true : snd.value === "off" ? false : null } }), "Saved"); close(); reload(); }, "primary"))]);
   }
   function editPlaylist(p) {
     let items = p ? p.items.map((i) => ({ ...i })) : [];

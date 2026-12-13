@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -32,6 +32,7 @@ async def lifespan(_app):
         output_manager.start()
         drive.start()
         spotify.watcher.start()
+        optimize.start()
     yield
 
 
@@ -509,6 +510,8 @@ def signage_all():
         "player": _player_state(),
         "server_time": dt.datetime.now().isoformat(timespec="seconds"),
         "image_seconds": config.load_settings()["signage"]["image_seconds"],
+        "video_sound": bool(config.load_settings()["signage"].get("video_sound")),
+        "video_volume": config.load_settings()["signage"].get("video_volume", 80),
         "imports": media_tools.import_jobs(),
     }
 
@@ -537,7 +540,7 @@ def signage_import(body: dict = Body(...)):
     return media_tools.import_url(url, body.get("name") or None)
 
 
-ASSET_FIELDS = {"name", "enabled", "duration", "start_date", "end_date"}
+ASSET_FIELDS = {"name", "enabled", "duration", "start_date", "end_date", "sound"}
 
 
 @app.put("/api/signage/assets/{aid}")
@@ -550,6 +553,8 @@ def asset_edit(aid: str, body: dict = Body(...)):
             a[k] = body[k]
         if a.get("duration") in ("", 0):
             a["duration"] = None
+        if a.get("sound") not in (None, True, False):
+            a["sound"] = None
     return a
 
 
@@ -714,6 +719,10 @@ def signage_settings(body: dict = Body(...)):
             d["blank"] = bool(body["blank"])
     if "image_seconds" in body:
         config.save_settings({"signage": {"image_seconds": max(1, int(body["image_seconds"]))}})
+    if "video_sound" in body:
+        config.save_settings({"signage": {"video_sound": bool(body["video_sound"])}})
+    if "video_volume" in body:
+        config.save_settings({"signage": {"video_volume": max(0, min(100, int(body["video_volume"])))}})
     display = {}
     if "resolution" in body:
         res = str(body["resolution"])
@@ -795,7 +804,7 @@ def nowplaying_put(body: dict = Body(...)):
             bad("Pick a corner")
         out["corner"] = body["corner"]
     limits = {"size": (8, 45), "cd_out": (10, 100), "spin_seconds": (0, 600), "rpm": (2, 120),
-              "hold_seconds": (-1, 600), "opacity": (10, 100), "fps": (4, 30), "margin": (0, 15)}
+              "hold_seconds": (-1, 600), "opacity": (10, 100), "backdrop": (0, 100), "fps": (4, 30), "margin": (0, 15)}
     for key, (lo, hi) in limits.items():
         if key in body:
             try:
@@ -830,6 +839,37 @@ def nowplaying_preview(phase: str = "spin", bg: str = ""):
     song = nowplaying.current_song()
     data = nowplaying.preview_png(back, phase if phase in ("in", "out", "spin", "back") else "spin", song)
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/signage/optimize")
+def optimize_status():
+    return optimize.status()
+
+
+@app.put("/api/signage/optimize")
+def optimize_settings(body: dict = Body(...)):
+    out = {}
+    if "auto" in body:
+        out["auto"] = bool(body["auto"])
+    if "keep_audio" in body:
+        out["keep_audio"] = bool(body["keep_audio"])
+    if "sizes" in body:
+        sizes = [str(x) for x in body["sizes"] if re.fullmatch(r"\d{3,4}x\d{3,4}", str(x))]
+        out["sizes"] = sorted(set(sizes), key=lambda x: int(x.split("x")[1]))[:4]
+    config.save_settings({"optimize": out})
+    optimize.queue_new("")
+    return optimize.status()
+
+
+@app.post("/api/signage/optimize/run")
+def optimize_run(body: dict = Body(default={})):
+    optimize.request(body.get("ids"))
+    return optimize.status()
+
+
+@app.post("/api/signage/optimize/remove")
+def optimize_remove():
+    return {"freed": optimize.remove_all()}
 
 
 @app.post("/api/signage/play-now")

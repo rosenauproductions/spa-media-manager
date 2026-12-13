@@ -51,11 +51,22 @@ def probe(path: Path) -> dict:
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
     v = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+    def _fps(r: str) -> float:
+        try:
+            n, d = (r or "0/1").split("/")
+            return round(float(n) / float(d), 3) if float(d) else 0.0
+        except ValueError:
+            return 0.0
+
     out = {
         "codec": v.get("codec_name", ""),
         "width": v.get("width"),
         "height": v.get("height"),
         "length": float(info.get("format", {}).get("duration") or 0),
+        "fps": _fps(v.get("avg_frame_rate") or v.get("r_frame_rate")),
+        "bitrate": int(v.get("bit_rate") or info.get("format", {}).get("bit_rate") or 0),
+        "pix_fmt": v.get("pix_fmt", ""),
+        "has_audio": any(s.get("codec_type") == "audio" for s in info.get("streams", [])),
     }
     warn = []
     if out["codec"] and out["codec"] not in PI3_FRIENDLY:
@@ -97,6 +108,10 @@ def analyse_async(asset_id: str) -> None:
                 if x["id"] == asset_id:
                     x.update({k: v for k, v in info.items() if v not in (None, "")})
                     x["warning"] = info.get("warning", "")
+        if a["kind"] == "video":
+            from . import optimize
+
+            optimize.queue_new(asset_id)
 
     threading.Thread(target=work, daemon=True).start()
 

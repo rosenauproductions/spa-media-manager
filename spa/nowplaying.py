@@ -34,6 +34,7 @@ DEFAULTS = {
     "show_album": False,
     "show_time": True,
     "opacity": 95,
+    "backdrop": 50,          # soft dark glow behind it for contrast, % (0 = off)
     "fps": 12,
     "margin": 4,             # % of the screen height
 }
@@ -151,6 +152,23 @@ class Renderer:
             self.text_x = self.case_w + self.out_max + gap
         self.case_y = (self.h - self.case_h) // 2
         self.time_cache: tuple[str, Image.Image] | None = None
+        # Soft dark glow behind everything so it reads well on bright videos.
+        strength = max(0.0, min(100.0, float(s.get("backdrop", 0)))) / 100
+        self.pad = int(h * 0.3) if strength > 0 else 0
+        if self.pad:
+            P = self.pad
+            self.case_x += P
+            self.text_x += P
+            self.case_y += P
+            self.w += 2 * P
+            self.h += 2 * P
+            back = Image.new("L", (self.w, self.h), 0)
+            ImageDraw.Draw(back).rounded_rectangle((P, P, self.w - P, self.h - P), P // 2, fill=int(255 * min(1.0, strength * 1.1)))
+            back = back.filter(ImageFilter.GaussianBlur(P / 3))
+            self.backdrop = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 255))
+            self.backdrop.putalpha(back)
+        else:
+            self.backdrop = None
 
     # -- pieces --
     def _case(self, art: Image.Image) -> Image.Image:
@@ -265,7 +283,7 @@ class Renderer:
         th = int(sum(heights)) + pad * 2
         img = Image.new("RGBA", (w, th), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle((0, 0, w - 1, th - 1), int(h * 0.08), fill=(8, 14, 16, 175))
+        d.rounded_rectangle((0, 0, w - 1, th - 1), int(h * 0.08), fill=(8, 14, 16, 120 if float(self.s.get("backdrop", 0)) > 0 else 175))
         y = pad
         for t, f, c in fitted:
             d.text((pad, y), t, font=f, fill=c)
@@ -311,7 +329,7 @@ class Renderer:
         return st
 
     def frame(self, st: dict, elapsed: float | None, duration: float | None) -> Image.Image:
-        img = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+        img = self.backdrop.copy() if self.backdrop is not None else Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
         out_px = int(self.out_max * st["out"])
         # The disc sits behind the case and slides out of its open side.
         dy = self.case_y + (self.case_h - self.disc_d) // 2
@@ -342,10 +360,10 @@ class Renderer:
         return img
 
     def position(self) -> tuple[int, int]:
-        m = int(self.sh * max(0, min(15, float(self.s["margin"]))) / 100)
+        m = int(self.sh * max(0, min(15, float(self.s["margin"]))) / 100) - self.pad  # the glow may reach the edge
         x = self.sw - self.w - m if self.right else m
         y = m if self.s["corner"] in ("tl", "tr") else self.sh - self.h - m
-        return max(0, x), max(0, y)
+        return max(0, min(x, self.sw - self.w)), max(0, min(y, self.sh - self.h))
 
 
 def fmt(sec: float | None) -> str:
