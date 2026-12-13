@@ -243,6 +243,8 @@ class Player:
         self.overlay_sig = ""  # a new mpv has no overlay yet
 
     def ensure_mpv(self) -> None:
+        if self.proc is not None and self.proc.poll() is not None:
+            log.warning("mpv exited (code %s): the TV goes black while it restarts", self.proc.returncode)
         if self.proc is None or self.proc.poll() is not None:
             self.start_mpv()
 
@@ -548,6 +550,7 @@ def skip() -> bool:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("mpd").setLevel(logging.WARNING)  # python-mpd2 logs every connect at INFO
     Player().run()
 
 

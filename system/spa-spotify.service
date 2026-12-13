@@ -6,7 +6,7 @@ Wants=avahi-daemon.service
 [Service]
 User=@USER@
 SupplementaryGroups=audio
-ExecStart=/usr/local/bin/go-librespot -config_dir @DATA@/spotify
+ExecStart=/usr/local/bin/go-librespot --config_dir @DATA@/spotify
 Restart=always
 RestartSec=10
 

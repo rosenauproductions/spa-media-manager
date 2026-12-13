@@ -110,7 +110,10 @@ case "$cmd" in
         printf '%-20s %s\n' "$u" "$(systemctl is-active $u 2>&1) / $(systemctl is-enabled $u 2>&1)"; done
       sec "Warnings and errors this boot"; journalctl -b -p warning --no-pager -n 250 -o short-monotonic
       for u in spa-web spa-player spa-spotify mpd owntone spa-hotspot spa-update spa-remote spa-remote-quick; do
-        sec "Log: $u (last 80 lines)"; journalctl -b -u "$u" --no-pager -n 80 -o short-monotonic 2>&1; done
+        sec "Log: $u (last 80 lines)"; journalctl -b -u "$u" --no-pager -n 400 -o short-monotonic 2>&1 \
+          | grep -vE 'Calling MPD (connect|disconnect)|GET /api/(music/status|system/health|music/history)|update: added' | tail -n 80; done
+      sec "Screen player restarts and problems this boot"
+      journalctl -b -u spa-player --no-pager -o short-iso 2>&1 | grep -iE 'starting .*mpv|mpv exited|problem|error|Traceback|Started|Stopped' | tail -40
       sec "Kernel (power, USB, errors)"; dmesg -T 2>/dev/null | grep -iE "voltage|throttl|error|fail|usb .*disconnect|oom|killed process" | tail -60
       sec "Sound"; aplay -l 2>&1; cat /etc/asound.conf 2>/dev/null
       sec "MPD log"; tail -n 60 /var/log/mpd/mpd.log 2>/dev/null

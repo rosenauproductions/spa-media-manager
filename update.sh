@@ -20,4 +20,5 @@ if [ "$before" = "$after" ]; then
   exit 0
 fi
 sudo -u "$SPA_USER" git log --oneline "$before..$after"
+export SPA_CHANGED="$(sudo -u "$SPA_USER" git diff --name-only "$before" "$after" | tr '\n' ' ')"
 exec "$APP/install.sh" --update

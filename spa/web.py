@@ -1429,8 +1429,22 @@ async def restore(file: UploadFile = File(...)):
     return {"restored": restored}
 
 
+class _QuietPolls:
+    """Keep the journal readable (and the SD card happy): skip the every-2-seconds status polls."""
+    NOISY = ("/api/music/status", "/api/system/health", "/api/music/history", "/api/signage/display")
+
+    def filter(self, record) -> bool:
+        msg = record.getMessage()
+        return not (" 200" in msg and any(f'"GET {p}' in msg for p in self.NOISY))
+
+
 def main():
+    import logging
+
     import uvicorn
+
+    logging.getLogger("uvicorn.access").addFilter(_QuietPolls())
+    logging.getLogger("mpd").setLevel(logging.WARNING)
 
     uvicorn.run(app, host=os.environ.get("SPA_HOST", "0.0.0.0"), port=int(os.environ.get("SPA_PORT", "80")),
                 log_level="info")

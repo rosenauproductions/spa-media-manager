@@ -163,6 +163,11 @@ chown "$SPA_USER:$SPA_USER" /srv/spacast-airplay; chmod 755 /srv/spacast-airplay
 [ -p /srv/spacast-airplay/SpaCast ] || { rm -f /srv/spacast-airplay/SpaCast; mkfifo -m 0666 /srv/spacast-airplay/SpaCast; }
 chown "$SPA_USER:$SPA_USER" /srv/spacast-airplay/SpaCast
 if dpkg -s owntone >/dev/null 2>&1; then
+  # Some OwnTone packages don't create their user; without it OwnTone won't start.
+  id owntone >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /var/cache/owntone --shell /usr/sbin/nologin owntone
+  usermod -a -G audio owntone 2>/dev/null || true
+  mkdir -p /var/cache/owntone; chown -R owntone: /var/cache/owntone
+  touch /var/log/owntone.log; chown owntone: /var/log/owntone.log
   [ -f /etc/owntone.conf.orig ] || cp /etc/owntone.conf /etc/owntone.conf.orig 2>/dev/null || true
   install -m 0644 "$APP/system/owntone.conf" /etc/owntone.conf
   systemctl enable owntone >/dev/null 2>&1; systemctl restart owntone || true
@@ -237,6 +242,11 @@ fi
 # Automatic security updates.
 dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 || true
 
+# Never let the Linux console blank the TV (shows if the screen player restarts).
+for c in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
+  if [ -f "$c" ] && ! grep -q consoleblank= "$c"; then sed -i '1 s/$/ consoleblank=0/' "$c"; break; fi
+done
+
 # ---------------------------------------------------------------- services
 say "Services"
 for u in spa-web.service spa-player.service spa-update.service spa-hotspot.service spa-hotspot.timer \
@@ -247,7 +257,13 @@ systemctl daemon-reload
 systemctl enable spa-web.service spa-player.service spa-hotspot.timer >/dev/null
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 systemctl restart spa-web.service
-systemctl restart spa-player.service
+# Restarting the screen player blanks the TV for a few seconds: on updates, only when screen code changed.
+if [ "$MODE" = update ] && [ -n "${SPA_CHANGED:-}" ] && \
+   ! echo "$SPA_CHANGED" | grep -qE 'spa/(player|nowplaying|idlescreen|library|config|sysinfo|media_tools|artwork|music|spotify)\.py|system/spa-player'; then
+  echo "Screen player not restarted (no screen changes in this update)."
+else
+  systemctl restart spa-player.service
+fi
 systemctl start spa-hotspot.timer
 for s in spa-remote spa-remote-quick; do systemctl is-enabled --quiet $s 2>/dev/null && systemctl restart $s || true; done
 

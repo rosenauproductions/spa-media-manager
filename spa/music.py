@@ -230,6 +230,8 @@ def playlist_delete(name: str) -> None:
 
 def playlist_play(name: str, shuffle: bool = False) -> None:
     with mpd() as c:
+        if not c.listplaylist(name):
+            raise MusicError(f"“{name}” is empty. Add songs to it from the Library first.")
         c.clear()
         c.load(name)
         if shuffle:
