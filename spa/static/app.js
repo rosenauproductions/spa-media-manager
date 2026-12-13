@@ -265,8 +265,20 @@ VIEWS.music = (v) => {
   const seek = h("input", { type: "range", min: 0, max: 100, value: 0 });
   const vol = h("input", { type: "range", min: 0, max: 100, value: 50 });
   const playBtn = btn("▶", () => control("toggle"), "big");
-  const rnd = h("input", { type: "checkbox", onchange: () => api("/api/music/mode", { body: { random: rnd.checked } }) });
-  const rep = h("input", { type: "checkbox", onchange: () => api("/api/music/mode", { body: { repeat: rep.checked } }) });
+  // Random order and repeat: big toggle buttons next to play (MPD remembers them across restarts).
+  const modeBtn = (icon, label, key) => {
+    const b = h("button", { class: "btn toggle", title: label, "aria-pressed": "false" }, icon);
+    b.onclick = async () => {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on);
+      await act(() => api("/api/music/mode", { body: { [key]: on } }), `${label}: ${on ? "on" : "off"}`);
+    };
+    b.set = (on) => { b.setAttribute("aria-pressed", String(!!on)); b.classList.toggle("on", !!on); };
+    return b;
+  };
+  const rnd = modeBtn("⤮", "Random order", "random");
+  const rep = modeBtn("↻", "Repeat", "repeat");
+  const modeNote = h("span", { class: "small muted" });
   let dragging = false;
   seek.addEventListener("input", () => (dragging = true));
   seek.addEventListener("change", async () => { dragging = false;
@@ -280,15 +292,15 @@ VIEWS.music = (v) => {
     h("div", { class: "card" },
       h("div", { class: "now-card" }, h("div", { class: "art" }, "♫"), h("div", { class: "meta" }, title, sub, time)),
       seek,
-      h("div", { class: "controls" }, btn("⏮", () => control("previous")), playBtn, btn("⏭", () => control("next")),
-        btn("⏹", () => control("stop"))),
+      h("div", { class: "controls" }, rnd, btn("⏮", () => control("previous")), playBtn, btn("⏭", () => control("next")),
+        btn("⏹", () => control("stop")), rep),
       h("div", { class: "row" }, h("span", {}, "🔈"), h("div", { class: "grow" }, vol), h("span", {}, "🔊")),
-      h("div", { class: "row small", style: "margin-top:8px" }, h("label", { class: "row" }, rnd, "Shuffle"),
-        h("label", { class: "row" }, rep, "Repeat"), noteEl)),
+      h("div", { class: "row small", style: "margin-top:8px" }, modeNote, noteEl)),
     rate.card,
     autoplayCard(),
     h("div", { class: "card" },
       h("div", { class: "row" }, h("h2", { class: "grow" }, "Up next"),
+        btn("⤮ Mix up the list", async () => { await act(() => api("/api/music/shuffle-queue", { body: {} }), "Mixed up"); loadQueue(); }),
         btn("Save as playlist", async () => {
           const name = prompt("Playlist name"); if (!name) return;
           await act(() => api("/api/music/playlists", { body: { name, from_queue: true } }), "Saved");
@@ -318,7 +330,8 @@ VIEWS.music = (v) => {
     seek.disabled = !s.duration;
     if (document.activeElement !== vol && s.volume >= 0) vol.value = s.volume;
     playBtn.textContent = s.state === "play" ? "⏸" : "▶";
-    rnd.checked = s.random; rep.checked = s.repeat;
+    rnd.set(s.random); rep.set(s.repeat);
+    modeNote.textContent = [s.random ? "⤮ Random order" : "", s.repeat ? "↻ Repeat" : ""].filter(Boolean).join(" · ");
     const outs = s.outputs.filter((o) => o.enabled).map((o) => o.name);
     noteEl.textContent = outs.length ? "Playing on: " + outs.join(", ") : "";
     const key = s.song ? s.song.file + s.song.pos : "";

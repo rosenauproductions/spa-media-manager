@@ -130,6 +130,16 @@ def set_mode(random: bool | None = None, repeat: bool | None = None) -> None:
             c.repeat(int(repeat))
 
 
+def shuffle_queue() -> None:
+    """Mix up the order of what's still to come (the song playing now stays where it is)."""
+    with mpd() as c:
+        st = c.status()
+        n = int(st.get("playlistlength", 0))
+        start = int(st["song"]) + 1 if "song" in st else 0
+        if n - start > 1:
+            c.shuffle(f"{start}:{n}")
+
+
 def queue() -> list[dict]:
     with mpd() as c:
         return [_track(t) for t in c.playlistinfo()]

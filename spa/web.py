@@ -135,6 +135,12 @@ def music_mode(body: dict = Body(...)):
     return {"ok": True}
 
 
+@app.post("/api/music/shuffle-queue")
+def music_shuffle_queue():
+    music.shuffle_queue()
+    return {"ok": True}
+
+
 @app.get("/api/music/queue")
 def music_queue():
     return music.queue()
