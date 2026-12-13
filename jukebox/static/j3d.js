@@ -1,7 +1,7 @@
 // The 3D jukebox: you look through the cabinet's glass into a real box. Inside, every album is a
-// caseless CD standing on edge in a carousel at the back. When a song comes up, a C-shaped
-// grabber puts the last CD back, the carousel turns to the next album, and the grabber lifts that
-// CD out, swings it forward and lays it flat on the turntable in front.
+// caseless CD standing on edge in a track loop that runs out through the back. When a song comes up,
+// a C-shaped grabber puts the last CD back, the track moves the next album to the front, and the
+// grabber lifts that CD out, swings it forward and lays it flat on the turntable in front.
 // Under the window, the selection cards flip page by page (phones pick by page + number).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -104,18 +104,20 @@ inside.add(lamp, lamp.target);
 const fill = new THREE.PointLight(0x9cc8ff, 0.6, 0.9);
 fill.position.set(mid.x, mid.y, B.zb + 0.06); inside.add(fill);
 
-// ---------- the carousel of CDs (at the back, like the real machines) ----------
-// Caseless CDs stand on edge round a ring that turns on a vertical post. Big collections get a
-// second ring stacked on the first (~200 discs a ring), so 300+ albums all have a place.
-const RD = 0.048;                      // CD radius (window is ~0.65 wide, so the scale feels right)
-const THICK = 0.0024;
-const LOAD = 0;                        // the pick-up slot: front of the ring, facing the turntable
-const TIER_H = RD * 2 + 0.03;          // height of one ring, shelf included
-const RING_MAX = 0.107;                // what fits between the back wall and the mechanism
-const PER_TIER = Math.floor((2 * Math.PI * RING_MAX) / 0.0034);
+// ---------- the disc track (a loop like a changer's carousel, stretched) ----------
+// Caseless CDs stand on edge in a track. In the cabinet the track is a half circle in front of the
+// mechanism; its two straight lines run out through holes in the back wall, round the back and in
+// again, so the loop holds as many discs as the library has (hundreds). It moves to bring a disc
+// to the pick-up point at the front.
+const RD = 0.06;                       // CD radius
+const THICK = 0.003;
+const GAP = 0.0062;                    // centre to centre along the track
+const ARC_R = 0.17;                    // the half circle inside the cabinet
 const tray = new THREE.Group();
 inside.add(tray);
-let ringR = 0.1, N = 0, per = 1, tiers = 1, discs = null, cx = 0, cz = 0, discY = 0;
+let N = 0, discs = null, cx = 0, cz = 0, discY = 0, legLen = 0.4, PATH = 1;
+let trackPos = 0;                      // how far the track has moved (same units as GAP)
+const lifted = new Set();              // discs out of the track (in the grabber / on the turntable)
 const steel = new THREE.MeshStandardMaterial({ color: 0xb9c0c8, metalness: 0.9, roughness: 0.28 });
 const darkSteel = new THREE.MeshStandardMaterial({ color: 0x55595f, metalness: 0.8, roughness: 0.4 });
 
@@ -151,35 +153,48 @@ function discMaterial(map) {
   return m;
 }
 const discEdge = new THREE.MeshStandardMaterial({ color: 0x7d838b, metalness: 0.6, roughness: 0.4 });
-// ---------- turntable: in front of the carousel ----------
-const TT = new THREE.Vector3(mid.x, B.y0, B.zf - 0.075);
+// ---------- turntable: in front of the track ----------
+const TT = new THREE.Vector3(mid.x, B.y0, B.zf - 0.085);
 const ON_TT = new THREE.Vector3(TT.x, TT.y + 0.0335, TT.z);
-// the mechanism's pivot sits between the carousel and the turntable
-const LT = 0.065;                                       // pivot → disc centre when the disc is on the turntable
+// the mechanism's pivot sits between the track and the turntable
+const LT = RD + 0.02;                                   // pivot → disc centre when the disc is on the turntable
 const PIV = new THREE.Vector3(TT.x, ON_TT.y + 0.004, TT.z - LT);
-const SLOT_Z = PIV.z - RD - 0.006;                      // the front edge of the ring clears the pivot
+const SLOT_Z = PIV.z - RD - 0.006;                      // the pick-up point clears the pivot
 
 function buildTray(albums) {
   if (discs) { tray.remove(discs); discs.geometry.dispose(); discs.material[1].dispose(); }
-  tray.clear();
+  tray.clear(); lifted.clear();
   N = albums.length;
   if (!N) return;
-  tiers = N > PER_TIER ? 2 : 1;
-  per = Math.ceil(N / tiers);
-  ringR = THREE.MathUtils.clamp((per * 0.0062) / (2 * Math.PI), 0.07, RING_MAX);
-  cx = TT.x; cz = SLOT_Z - ringR;
-  tray.position.set(cx, B.y0, cz);
-  // the post, and a slotted shelf for each ring
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, TIER_H * tiers + 0.02, 24), steel);
-  post.position.y = (TIER_H * tiers + 0.02) / 2; post.castShadow = true; tray.add(post);
-  for (let t = 0; t < tiers; t++) {
-    const y = t * TIER_H;
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(ringR + RD * 0.6, ringR + RD * 0.7, 0.012, 64), darkSteel);
-    base.position.y = y + 0.006; base.receiveShadow = true; base.castShadow = true; tray.add(base);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(ringR, 0.004, 8, 96), steel);
-    rim.rotation.x = Math.PI / 2; rim.position.y = y + 0.016; tray.add(rim);
-    const comb = new THREE.Mesh(new THREE.TorusGeometry(ringR - RD * 0.55, 0.003, 6, 96), steel);  // keeps the tops apart
-    comb.rotation.x = Math.PI / 2; comb.position.y = y + 0.014 + RD * 1.55; tray.add(comb);
+  cx = TT.x; cz = SLOT_Z - ARC_R;
+  // straight lines long enough for every disc (the back of the loop is out of sight)
+  legLen = Math.max(cz - B.zb + 0.12, (N * GAP - 2 * Math.PI * ARC_R) / 2 + 0.02);
+  PATH = 2 * Math.PI * ARC_R + 2 * legLen;
+  trackPos = 0;
+  tray.position.set(0, B.y0, 0);
+  // the track: a channel under the discs and a guide rail near their tops, out to the back wall
+  const pts = [], inner = [], outer = [];
+  for (let k = 0; k <= 60; k++) {
+    const u = -Math.PI * ARC_R / 2 - (cz - B.zb) + (k / 60) * (Math.PI * ARC_R + 2 * (cz - B.zb));
+    const p = trackPoint(((u % PATH) + PATH) % PATH, new THREE.Vector3(), new THREE.Vector3());
+    pts.push(p);
+  }
+  for (const [off, h, r] of [[-0.012, 0.008, 0.004], [0.012, 0.008, 0.004], [0, RD * 1.6 + 0.014, 0.003]]) {
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => {
+      const c = p.clone(); const radial = new THREE.Vector3(c.x - cx, 0, c.z < cz ? 0 : c.z - cz).normalize();
+      return c.addScaledVector(radial, off).setY(h);
+    }));
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 120, r, 6, false), steel);
+    rail.castShadow = true; tray.add(rail);
+  }
+  const bed = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => p.clone().setY(0.003))), 120, 0.02, 4, false), darkSteel);
+  bed.scale.y = 0.15; bed.receiveShadow = true; tray.add(bed);
+  // the holes in the back wall where the track goes out
+  for (const sx of [-1, 1]) {
+    const hole = new THREE.Mesh(new THREE.PlaneGeometry(RD * 2 + 0.03, RD * 2 + 0.035), new THREE.MeshBasicMaterial({ color: 0x050506 }));
+    hole.position.set(cx + sx * ARC_R, (RD * 2 + 0.035) / 2, B.zb + 0.002); tray.add(hole);
+    const frame = new THREE.Mesh(new THREE.TorusGeometry(RD + 0.02, 0.004, 6, 4, Math.PI * 2), steel);
+    frame.rotation.z = Math.PI / 4; frame.scale.set(1, 1.05, 1); frame.position.set(cx + sx * ARC_R, RD + 0.018, B.zb + 0.004); tray.add(frame);
   }
   // discs
   const cell = makeAtlas(N);
@@ -208,40 +223,59 @@ function buildTray(albums) {
   pump();
 }
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
-const tierOf = (i) => Math.floor(i / per);
-const slotAngle = (i) => ((i % per) + tierOf(i) * 0.5) / per * Math.PI * 2;
-function slotQuat(theta, out) {
-  // disc axis (cylinder Y) along the ring's tangent: discs stand on edge, like spokes
-  return out.setFromEuler(new THREE.Euler(Math.PI / 2, theta + Math.PI / 2, 0, 'YXZ'));
+const _t = new THREE.Vector3(), _tx = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), _mb = new THREE.Matrix4();
+// a point on the loop, u from the pick-up point (front centre) going round toward +x; also its direction
+function trackPoint(u, out, dir) {
+  const qa = Math.PI * ARC_R / 2;            // a quarter circle
+  if (u < qa) { const th = u / ARC_R; dir.set(Math.cos(th), 0, -Math.sin(th)); return out.set(cx + ARC_R * Math.sin(th), 0, cz + ARC_R * Math.cos(th)); }
+  u -= qa;
+  if (u < legLen) { dir.set(0, 0, -1); return out.set(cx + ARC_R, 0, cz - u); }
+  u -= legLen;
+  if (u < 2 * qa) { const th = Math.PI / 2 + u / ARC_R; dir.set(Math.cos(th), 0, -Math.sin(th)); return out.set(cx + ARC_R * Math.sin(th), 0, cz - legLen + ARC_R * Math.cos(th)); }
+  u -= 2 * qa;
+  if (u < legLen) { dir.set(0, 0, 1); return out.set(cx - ARC_R, 0, cz - legLen + u); }
+  u -= legLen;
+  const th = -Math.PI / 2 + u / ARC_R; dir.set(Math.cos(th), 0, -Math.sin(th)); return out.set(cx + ARC_R * Math.sin(th), 0, cz + ARC_R * Math.cos(th));
 }
+const uOf = (i) => ((((i * GAP - trackPos) % PATH) + PATH) % PATH);
 function setSlot(i, visible) {
-  const th = slotAngle(i);
-  _p.set(ringR * Math.sin(th), tierOf(i) * TIER_H + discY, ringR * Math.cos(th));
-  slotQuat(th, _q);
-  _s.setScalar(visible ? 1 : 0.0001);
-  discs.setMatrixAt(i, _m.compose(_p, _q, _s));
+  if (visible) lifted.delete(i); else lifted.add(i);
+  placeDisc(i);
   discs.instanceMatrix.needsUpdate = true;
 }
-// the tray turns so slot i sits at the pick-up point
-const trayAngleFor = (i) => LOAD - slotAngle(i);
-function loadPoint(i, out) {   // world position of disc i once its slot is at the front
-  return out.set(cx + ringR * Math.sin(LOAD), B.y0 + tierOf(i) * TIER_H + discY, cz + ringR * Math.cos(LOAD));
+function placeDisc(i) {
+  trackPoint(uOf(i), _p, _t);
+  // the disc's axis runs along the track, so discs stand on edge like records in a rack
+  _tx.crossVectors(_t, UP);
+  _q.setFromRotationMatrix(_mb.makeBasis(_tx, _t, UP));
+  _p.y = discY;
+  const hidden = lifted.has(i) || _p.z < B.zb - RD;   // out of the track, or behind the back wall
+  _s.setScalar(hidden ? 0.0001 : 1);
+  discs.setMatrixAt(i, _m.compose(_p, _q, _s));
+}
+function layoutTrack() {
+  if (!discs) return;
+  for (let i = 0; i < N; i++) placeDisc(i);
+  discs.instanceMatrix.needsUpdate = true;
+}
+function loadPoint(i, out) {   // where disc i is picked up (the track brings it there)
+  return out.set(cx, B.y0 + discY, cz + ARC_R);
 }
 
 const tt = new THREE.Group(); tt.position.copy(TT); inside.add(tt);
-const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.022, 0.13), new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.5, metalness: 0.2 }));
+const plinth = new THREE.Mesh(new THREE.BoxGeometry(RD * 2 + 0.036, 0.022, RD * 2 + 0.036), new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.5, metalness: 0.2 }));
 plinth.position.y = 0.011; plinth.castShadow = plinth.receiveShadow = true; tt.add(plinth);
-const platter = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.008, 48), steel);
+const platter = new THREE.Mesh(new THREE.CylinderGeometry(RD + 0.004, RD + 0.004, 0.008, 48), steel);
 platter.position.y = 0.026; platter.castShadow = true; tt.add(platter);
-const mat = new THREE.Mesh(new THREE.CylinderGeometry(0.049, 0.049, 0.002, 48), new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 }));
+const mat = new THREE.Mesh(new THREE.CylinderGeometry(RD + 0.001, RD + 0.001, 0.002, 48), new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 }));
 mat.position.y = 0.031; platter.add(mat); mat.position.y = 0.005;
 const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.02, 12), steel);
 spindle.position.y = 0.035; tt.add(spindle);
 // the laser reader: a small sled beside the platter
 const reader = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.01, 0.06), darkSteel);
-reader.position.set(0.075, 0.03, 0); tt.add(reader);
+reader.position.set(RD + 0.027, 0.03, 0); tt.add(reader);
 const readerLight = new THREE.Mesh(new THREE.SphereGeometry(0.003, 8, 8), new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
-readerLight.position.set(0.075, 0.037, 0.02); tt.add(readerLight);
+readerLight.position.set(RD + 0.027, 0.037, 0.02); tt.add(readerLight);
 
 // ---------- the CD in the grabber / the one on the turntable ----------
 const heldGeo = new THREE.CylinderGeometry(RD, RD, THICK, 64, 1);
@@ -263,7 +297,7 @@ function setHeldArt(albumId) {
 // Like the real changers: a C-shaped grabber closes on the disc's edge from both sides, lifts it
 // out of its slot, swings it forward over the pivot, and rolls it flat onto the turntable.
 // Two axes at the pivot: swing (round a left-right axle) and roll (round the arm itself);
-// the arm slides in and out to reach the upper ring.
+// the arm slides in and out as it swings.
 const CR = RD + 0.0045;              // the C's radius: just outside the disc's edge
 const armMat = new THREE.MeshStandardMaterial({ color: 0xf2a541, metalness: 0.4, roughness: 0.35 });
 const jointMat = new THREE.MeshStandardMaterial({ color: 0x2b2b2e, metalness: 0.7, roughness: 0.35 });
@@ -362,7 +396,6 @@ function moveArm(to, ms) {
 }
 const setGrip = (v) => { const f = gripOpen; return tween(220, (k) => { gripOpen = f + (v - f) * k; }); };
 let carrying = false, spinning = false, spinAngle = 0;
-let trayAngle = 0;               // tray.rotation.y
 function heldFollow() { held.quaternion.copy(discQ); held.position.copy(grip); }
 
 let onTable = null;   // album index whose CD is on the turntable
@@ -370,10 +403,10 @@ let busy = Promise.resolve();
 const albumIndex = (id) => core.albums.findIndex((a) => a.id === id);
 
 function turnTrayTo(i) {
-  const target = trayAngleFor(i);
-  let delta = ((target - trayAngle) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;
-  const from = trayAngle, ms = 500 + Math.abs(delta) * 700;
-  return tween(ms, (k) => { trayAngle = from + delta * k; tray.rotation.y = trayAngle; });
+  // move the track the short way round until disc i is at the pick-up point
+  let delta = (((i * GAP - trackPos) % PATH) + PATH * 1.5) % PATH - PATH / 2;
+  const from = trackPos, ms = 500 + Math.min(2600, Math.abs(delta) * 2600);
+  return tween(ms, (k) => { trackPos = from + delta * k; layoutTrack(); });
 }
 
 async function putBack() {

@@ -88,10 +88,11 @@ No music handy? Set the source to **Demo library** (Owner → Music source, or `
 
 ## The mechanism
 
-Like the real changers: the CDs stand on edge in a carousel at the back (a second ring stacks on
-top past ~200 albums). A C-shaped grabber closes on the disc's edge from both sides, lifts it out,
+The CDs stand on edge in a track: a half circle inside the cabinet whose two straight lines run
+out through holes in the back wall and round, so the loop holds the whole library (hundreds).
+The track moves the chosen disc to the front. A C-shaped grabber closes on the disc's edge from both sides, lifts it out,
 swings it forward over its pivot and rolls it flat onto the turntable in front. The pivot has two
-axes (swing and roll) and the arm slides out to reach the upper ring.
+axes (swing and roll) and the arm slides in and out as it swings.
 
 ## Music sources
 
