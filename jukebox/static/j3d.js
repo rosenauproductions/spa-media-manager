@@ -17,7 +17,7 @@ const CABINETS = {
     credit: '“Wurlitzer Jukebox 412” by Osho (sketchfab.com/Crysis007-94), CC BY 4.0',
     clipZ: 0.762,                                           // cut the model's own interior behind the glass
     box: { x0: -0.135, x1: 0.515, y0: 0.252, y1: 0.556, zf: 0.762, zb: 0.29 },
-    book: { x0: -0.13, x1: 0.51, y0: -0.095, y1: 0.205, z: 0.955 },   // in front of the coin slot
+    book: { x0: -0.12, x1: 0.50, y0: -0.105, y1: 0.152, z: 0.95, back: 0.855 },   // a case built onto the cabinet front, over the selector keys
     view: { x: 0.19, y: 0.2, z: 0.8, halfH: 0.4, elev: 0 },     // window + selection cards
     close: { x: 0.19, y: 0.34, z: 0.6, halfH: 0.2, elev: 0.3, yaw: 0 },   // while the arm works: look down into the box
     nocards: { x: 0.19, y: 0.38, z: 0.72, halfH: 0.18, elev: 0 },     // card mode off: just the window
@@ -793,6 +793,11 @@ const PW = (BK.x1 - BK.x0) / 2, PH = BK.y1 - BK.y0;
 const book = new THREE.Group(); scene.add(book);
 const bezel = new THREE.Mesh(new THREE.BoxGeometry(PW * 2 + 0.03, PH + 0.03, 0.016), new THREE.MeshStandardMaterial({ color: 0xc9ced4, metalness: 0.95, roughness: 0.18 }));
 bezel.position.set((BK.x0 + BK.x1) / 2, (BK.y0 + BK.y1) / 2, BK.z - 0.006); book.add(bezel);
+// the case's sides reach back to the cabinet, so the cards sit on the jukebox instead of floating in front
+const caseD = BK.z - 0.014 - BK.back;
+const caseBox = new THREE.Mesh(new THREE.BoxGeometry(PW * 2 + 0.03, PH + 0.03, caseD),
+  new THREE.MeshStandardMaterial({ color: 0x3a0f0b, metalness: 0.2, roughness: 0.45 }));
+caseBox.position.set((BK.x0 + BK.x1) / 2, (BK.y0 + BK.y1) / 2, BK.back + caseD / 2); book.add(caseBox);
 const PAGE_W = 1024, PAGE_H = Math.round(1024 * PH / PW);
 let selection = null, cardSel = -1;
 function drawPage(g, cards, side, sel) {
@@ -851,7 +856,7 @@ leafFront.position.x = PW / 2; leafBack.position.x = PW / 2; leafBack.rotation.y
 const leaf = new THREE.Group(); leaf.add(leafFront, leafBack); leafPivot.add(leaf); leaf.visible = false;
 // a glass sheet over the cards
 const bookGlass = new THREE.Mesh(new THREE.PlaneGeometry(PW * 2, PH), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, roughness: 0.05, metalness: 0, clearcoat: 1 }));
-bookGlass.position.set(BK.x0 + PW, BK.y0 + PH / 2, BK.z + 0.03); book.add(bookGlass);
+bookGlass.position.set(BK.x0 + PW, BK.y0 + PH / 2, BK.z + 0.014); book.add(bookGlass);
 
 function paint(target, cards, side, sel) { drawPage(target.c.getContext('2d'), cards, side, sel); target.t.needsUpdate = true; }
 let flipping = false;
@@ -873,7 +878,7 @@ async function showSelection(sel, dir) {
     leafFront.position.x = -PW / 2; leafBack.position.x = -PW / 2; leaf.rotation.y = 0;
   }
   leaf.visible = true;
-  await tween(650, (k) => { leaf.rotation.y = (fwd ? -1 : 1) * Math.PI * k; leaf.position.z = Math.sin(k * Math.PI) * 0.02; });
+  await tween(650, (k) => { leaf.rotation.y = (fwd ? -1 : 1) * Math.PI * k; leaf.position.z = Math.sin(k * Math.PI) * 0.008; });
   leaf.visible = false;
   if (fwd) paint(pages[0], cards, 0, sel); else paint(pages[1], cards, 1, sel);
   flipping = false;
