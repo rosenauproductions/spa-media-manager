@@ -18,7 +18,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes
+from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes, power
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -34,6 +34,7 @@ async def lifespan(_app):
         spotify.watcher.start()
         optimize.start()
         votes.tracker.start()
+        power.watcher.start()
     yield
 
 
@@ -1104,7 +1105,7 @@ def system_info():
 
 @app.get("/api/system/health")
 def system_health():
-    return {**sysinfo.health(), "screen": _player_state().get("stats")}
+    return {**sysinfo.health(), "power": power.summary(), "screen": _player_state().get("stats")}
 
 
 @app.get("/api/system/diagnostics")

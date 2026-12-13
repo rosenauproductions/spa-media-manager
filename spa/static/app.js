@@ -1149,7 +1149,7 @@ VIEWS.admin = async (v) => {
     const tiles = h("div", { class: "mon-grid" });
     const warn = h("div");
     const svc = h("div", { class: "row small", style: "flex-wrap:wrap" });
-    const hist = { temp: [], fps: [], load: [] };
+    const hist = { temp: [], fps: [], load: [], volts: [] };
     const gb = (b) => (b / 1073741824).toFixed(1) + " GB", mb = (b) => Math.round(b / 1048576) + " MB";
     const spark = (arr, lo, hi) => {
       if (arr.length < 2) return h("div", { class: "spark" });
@@ -1158,6 +1158,25 @@ VIEWS.admin = async (v) => {
       d.setAttribute("viewBox", "0 0 100 30"); d.setAttribute("preserveAspectRatio", "none"); d.classList.add("spark");
       d.innerHTML = `<polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/>`;
       return d;
+    };
+    const dips = h("div");
+    const when = (ts) => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    const powerTile = (p) => {
+      if (!p) return null;
+      if (p.volts != null) { hist.volts.push(p.volts); if (hist.volts.length > 120) hist.volts.shift(); }
+      const level = p.low_now ? "bad" : p.last_24h ? "warn" : "good";
+      const sub = p.low_now ? "Too low right now!" : p.last_24h ? `${p.last_24h} dip${p.last_24h === 1 ? "" : "s"} in 24 h · ${p.since_boot} since boot` : "No dips in 24 h";
+      return tile("Power", p.low_now ? "⚡ Low" : p.volts != null ? `${p.volts.toFixed(2)} V core` : "OK", sub, level, spark(hist.volts, 0.8, 1.45));
+    };
+    const drawDips = (p) => {
+      dips.innerHTML = "";
+      if (!p) return;
+      dips.append(h("h3", {}, "Power dips (under-voltage)"));
+      if (!p.events.length) return dips.append(h("p", { class: "small muted" }, "None recorded. 👍"));
+      dips.append(h("ul", { class: "list small" }, p.events.map((e) => h("li", {},
+        h("div", { class: "t" }, h("b", {}, when(e.start)), h("div", { class: "muted" }, e.end == null ? "happening now" : `lasted ${e.seconds < 60 ? e.seconds + " s" : Math.round(e.seconds / 60) + " min"}`)),
+        h("span", { class: "pill " + (e.end == null ? "off" : "") }, e.end == null ? "⚡ now" : "⚡")))),
+        h("p", { class: "small muted" }, `${p.total} recorded in all. Frequent dips cause stutter, blank screens and SD-card damage: use the official 5.1 V 2.5 A supply and a short, thick cable, and don't power USB drives from the Pi.`));
     };
     const tile = (label, value, sub, level, sp) => h("div", { class: "mon " + (level || "") },
       h("div", { class: "small muted" }, label), h("div", { class: "mon-v" }, value), sub ? h("div", { class: "small muted" }, sub) : null, sp || null);
@@ -1181,18 +1200,20 @@ VIEWS.admin = async (v) => {
         tile("Memory", m.mem_total ? `${mb(memUsed)} used` : "?", m.mem_total ? `of ${mb(m.mem_total)} · swap ${mb(m.swap_total - m.swap_free)}` : "",
           m.mem_available < 80 * 1048576 ? "warn" : "good"),
         tile("Storage", `${gb(m.disk.free)} free`, `of ${gb(m.disk.total)}`, m.disk.free < 1073741824 ? "warn" : "good"),
+        powerTile(m.power),
         tile("Up for", m.uptime_s != null ? fmtUptime(m.uptime_s) : "?", m.throttled ? `throttle flags ${m.throttled}` : ""));
       warn.innerHTML = "";
       if (m.throttled_now.length) warn.append(h("div", { class: "notice bad" }, "Right now: " + m.throttled_now.join(" · ")));
       else if (m.throttled_since_boot.length) warn.append(h("div", { class: "notice warn" }, "Since boot (not now): " + m.throttled_since_boot.join(" · ")));
       else if (m.throttled) warn.append(h("div", { class: "notice good" }, "No overheating or power problems since boot."));
+      drawDips(m.power);
       svc.innerHTML = "";
       for (const [n, on] of Object.entries(m.services)) svc.append(h("span", { class: "pill " + (on ? "on" : "off") }, (on ? "● " : "○ ") + n));
       return true;
     }
     v.append(h("div", { class: "card" }, h("h2", {}, "Monitor"),
       h("p", { class: "small muted" }, "Live, updates every 3 seconds. Graphs show the time this page has been open."),
-      warn, tiles, h("h3", {}, "Services"), svc,
+      warn, tiles, dips, h("h3", {}, "Services"), svc,
       h("p", { class: "small muted" }, "Under-voltage means the power supply or cable is too weak (use the official 5.1 V 2.5 A supply). The soft temperature limit slows the Pi to keep it cool.")));
     await tick();
     const timer = setInterval(async () => { if (!(await tick())) clearInterval(timer); }, 3000);
