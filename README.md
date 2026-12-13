@@ -42,6 +42,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Videos never make sound.** Music owns the speakers.
 
+**Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Screen settings**.
+
 **Schedules:** each schedule plays one video playlist on chosen days between two times (an end time before the start time runs overnight). The first matching schedule wins. When nothing matches, the **default playlist** plays. Disabled items and items outside their dates never play.
 
 **Video tips for a Pi 3:** H.264 MP4 at 1080p or lower plays smoothly. 4K or HEVC/H.265 will stutter, and the app warns you when a file looks like that. "Download to Pi" automatically picks an H.264 version when a site offers one.

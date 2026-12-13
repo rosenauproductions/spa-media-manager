@@ -17,10 +17,11 @@ import sys
 import threading
 import time
 
-from . import config, library, sysinfo
+from . import config, idlescreen, library, sysinfo
 
 log = logging.getLogger("spa.player")
 MAX_VIDEO_SECONDS = 6 * 3600
+IDLE_IMAGE = config.STATE_DIR / "idle.png"
 
 
 class Mpv:
@@ -149,6 +150,7 @@ class Player:
         self.mpv: Mpv | None = None
         self.stopping = False
         self.last_ips: list[str] | None = None
+        self.idle_sig = ""
         self.last_ip_check = 0.0
 
     def announce(self) -> None:
@@ -200,14 +202,29 @@ class Player:
         self.mpv.command("show-text", text, seconds * 1000)
 
     def idle_screen(self, label: str) -> None:
-        self.mpv.command("stop")
-        ips = ", ".join(sysinfo.ip_addresses()) or "no network"
+        """Nothing to play: show the SpaCast logo with how to connect (or black when blanked)."""
         if label == "Screen blanked":
-            self.mpv.command("show-text", "", 1)
-        else:
-            self.show_message(
-                f"SpaCast Music and Video\nNothing to show ({label}).\nOpen http://{ips.split(', ')[0]} to add videos.", 6
-            )
+            if self.idle_sig != "blank":
+                self.mpv.command("stop")
+                self.idle_sig = "blank"
+                write_state(state="idle", label=label, asset=None)
+            return
+        info = idlescreen.gather("" if label.startswith("Default") else label)
+        logo = idlescreen.logo_path()
+        sig = json.dumps([info, str(logo), logo.stat().st_mtime if logo.exists() else 0], default=str)
+        if sig == self.idle_sig:
+            return
+        self.idle_sig = sig
+        try:
+            idlescreen.render(info, IDLE_IMAGE)
+        except Exception as e:  # never let a drawing problem blank the screen
+            log.error("idle screen: %s", e)
+            self.show_message("SpaCast Music and Video", 10)
+            return
+        self.mpv.command("set_property", "loop-file", "no")
+        self.mpv.command("set_property", "image-display-duration", "inf")
+        self.mpv.command("loadfile", str(IDLE_IMAGE), "replace")
+        self.last_ips = info["ips"]  # the picture already shows the address
         write_state(state="idle", label=label, asset=None)
 
     def play_item(self, item: dict, plan_sig: str, single: bool) -> str:
@@ -265,12 +282,12 @@ class Player:
                 items = [i for i in plan["items"] if failures.get(i["id"], 0) < 3]
                 if not items:
                     self.idle_screen(plan["label"])
-                    for _ in range(10):
+                    for _ in range(5):
                         time.sleep(1)
-                        self.announce()
                         if self.plan_signature() != sig:
                             break
                     continue
+                self.idle_sig = ""
                 single = len(items) == 1
                 for item in items:
                     result = self.play_item(item, sig, single)

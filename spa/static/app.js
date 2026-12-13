@@ -491,6 +491,16 @@ VIEWS.screen = async (v) => {
       field("Default playlist (plays when no schedule matches)", def),
       field("Seconds to show each image (unless set per image)", secs),
       h("p", { class: "small muted" }, "Videos always play silently. Music uses the speakers."),
+      h("h3", {}, "When there's nothing to play"),
+      h("p", { class: "small muted" }, "The TV shows your logo and how to connect. Upload a square PNG (a transparent background looks best)."),
+      h("div", { class: "row" },
+        h("img", { src: "/api/signage/logo?t=" + Date.now(), alt: "logo", style: "width:72px;height:72px;object-fit:contain;background:#0a1214;border-radius:12px" }),
+        dropZone("Tap to choose a new logo", "image/*", async (files) => {
+          await act(() => upload("/api/signage/logo", files.slice(0, 1), "file"), "Logo updated"); reload(); }),
+        btn("Use default logo", async () => { await act(() => api("/api/signage/logo", { method: "DELETE" }), "Default logo"); reload(); }, "sm")),
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("a", { class: "btn sm", href: "/api/signage/idle-preview", target: "_blank" }, "Preview screen"),
+        h("a", { class: "btn sm", href: "/api/signage/idle-preview?hotspot=1", target: "_blank" }, "Preview setup screen")),
       h("div", { class: "row end" }, btn("Save", async () => {
         await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value } }), "Saved"); reload();
       }, "primary"))));

@@ -655,6 +655,54 @@ def play_now_stop():
     return {"ok": True}
 
 
+@app.get("/api/signage/idle-preview")
+def idle_preview(hotspot: bool = False):
+    from . import idlescreen
+
+    info = idlescreen.gather()
+    if hotspot:
+        info.update(hotspot=True)
+    dest = config.STATE_DIR / "idle-preview.png"
+    idlescreen.render(info, dest)
+    return FileResponse(dest, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/signage/logo")
+def logo_get():
+    from . import idlescreen
+
+    return FileResponse(idlescreen.logo_path(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/signage/logo")
+async def logo_upload(file: UploadFile = File(...)):
+    from PIL import Image
+
+    from . import idlescreen
+
+    data = await file.read()
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception:
+        bad("That isn't a picture (use PNG or JPG)")
+    img.thumbnail((1024, 1024))
+    idlescreen.LOGO_DIR.mkdir(parents=True, exist_ok=True)
+    for old in idlescreen.LOGO_DIR.glob("logo.*"):
+        old.unlink()
+    img.convert("RGBA").save(idlescreen.LOGO_DIR / "logo.png")
+    return {"ok": True}
+
+
+@app.delete("/api/signage/logo")
+def logo_reset():
+    from . import idlescreen
+
+    for old in idlescreen.LOGO_DIR.glob("logo.*"):
+        old.unlink()
+    return {"ok": True}
+
+
 @app.post("/api/signage/skip")
 def signage_skip():
     return {"ok": player_mod.skip()}

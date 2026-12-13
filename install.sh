@@ -21,7 +21,7 @@ render() {  # render TEMPLATE DEST
 [ "$SPA_USER" != root ] || { echo "Run as a normal user with sudo, not as root."; exit 1; }
 
 # ---------------------------------------------------------------- packages
-PKGS="mpv mpd mpc ffmpeg python3-venv python3-pip git alsa-utils avahi-daemon network-manager iw rclone fake-hwclock curl unattended-upgrades"
+PKGS="fonts-dejavu-core mpv mpd mpc ffmpeg python3-venv python3-pip git alsa-utils avahi-daemon network-manager iw rclone fake-hwclock curl unattended-upgrades"
 missing=""
 for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
 if [ -n "$missing" ]; then
