@@ -12,7 +12,8 @@ services:
       - jukebox-data:/data
     environment:
       # Optional: you can also fill these in on the phone page (Owner → Music source).
-      JELLYFIN_URL: "http://host.docker.internal:8096"
+      # Use the PC's network address (not localhost): the TV plays songs straight from Jellyfin.
+      # JELLYFIN_URL: "http://192.168.x.x:8096"
       # JELLYFIN_API_KEY: "paste-key-here"
       # JELLYFIN_USER: "Chris"
       TZ: "America/Chicago"

@@ -84,13 +84,18 @@ def tv_page(look: str = ""):
     return FileResponse(STATIC / ("tv.html" if look == "classic" else "jukebox3d.html"))
 
 
+APK_URL = "https://github.com/rosenauproductions/spa-media-manager/releases/download/jukebox-latest/jukebox-tv.apk"
+
+
 @app.get("/apk")
 def apk():
     """The TV app, for Downloader on a Fire TV: put jukebox-tv.apk in the brain's data folder."""
     for p in (config.DATA_DIR / "jukebox-tv.apk", STATIC.parent / "dist" / "jukebox-tv.apk"):
         if p.exists():
             return FileResponse(p, media_type="application/vnd.android.package-archive", filename="jukebox-tv.apk")
-    raise HTTPException(404, "Put jukebox-tv.apk in the jukebox data folder first")
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(APK_URL)   # the latest build from GitHub
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
