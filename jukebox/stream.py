@@ -1,0 +1,196 @@
+"""Draw the 3D jukebox on the media server and send it to the TV as live video.
+
+Some TVs have graphics chips far too weak for the 3D jukebox. With look.stream on, the brain starts a
+hidden browser (Edge or Chrome) on this computer that opens the jukebox page in "render" mode: it
+draws the 3D on this computer's graphics card and mirrors what's playing, but plays no music. The TV
+still plays the music and shows the song info; instead of drawing the 3D itself it shows a video of
+it, sent browser to browser (WebRTC) over the home network.
+
+The TV and the hidden browser find each other through the brain: the TV posts an offer, the hidden
+browser picks it up and answers.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import config
+
+KEY = secrets.token_urlsafe(18)   # the hidden browser's pass; made fresh each time the brain starts
+
+# ---------- the hidden browser ----------
+WINDOWS_BROWSERS = [
+    r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+    r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+    r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+    r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+    r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
+]
+OTHER_BROWSERS = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge",
+                  "/opt/pw-browsers/chromium/chrome-linux/chrome"]
+
+
+def find_browser() -> str | None:
+    own = os.environ.get("JUKEBOX_BROWSER")
+    if own and Path(own).exists():
+        return own
+    if sys.platform == "win32":
+        for p in WINDOWS_BROWSERS:
+            p = os.path.expandvars(p)
+            if Path(p).exists():
+                return p
+        return None
+    for name in OTHER_BROWSERS:
+        hit = shutil.which(name) or (name if Path(name).exists() else None)
+        if hit:
+            return hit
+    return None
+
+
+def browser_args(exe: str, url: str, size: str, profile: Path) -> list[str]:
+    args = [exe, "--headless=new", "--no-first-run", "--no-default-browser-check", "--mute-audio",
+            f"--user-data-dir={profile}", f"--window-size={size.replace('x', ',')}",
+            "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+            "--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--disable-features=Translate,WebRtcHideLocalIpsWithMdns",
+            "--force-webrtc-ip-handling-policy=default"]
+    if sys.platform == "win32":
+        args.append("--use-angle=d3d11")     # the real graphics card (GTX 1060), not software drawing
+    else:
+        args += ["--no-sandbox", "--enable-unsafe-swiftshader"]
+    return args + [url]
+
+
+class Renderer:
+    """Keeps the hidden browser running while streaming is on; restarts it if it stops."""
+
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.want = False
+        self.error = ""
+        self.browser = None
+        self.started = 0.0
+        self.diag: dict = {}
+        self.diag_at = 0.0
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+
+    def url(self, size: str = "1280x720") -> str:
+        port = int(os.environ.get("JUKEBOX_PORT", "8097"))
+        return f"http://127.0.0.1:{port}/tv?render={KEY}&size={size}"
+
+    def sync(self) -> None:
+        """Start or stop to match the owner's setting."""
+        look = config.load().get("look", {})
+        self.want = bool(look.get("stream"))
+        if self.want and not (self.thread and self.thread.is_alive()):
+            self.thread = threading.Thread(target=self._keep, name="jukebox-render", daemon=True)
+            self.thread.start()
+        if not self.want:
+            self.stop()
+
+    def _keep(self) -> None:
+        fails = 0
+        while self.want:
+            with self.lock:
+                alive = self.proc and self.proc.poll() is None
+            if not alive:
+                if self.proc is not None:
+                    fails += 1
+                self._start()
+            elif time.time() - self.started > 60:
+                fails = 0
+            time.sleep(min(60, 3 * (1 + fails)))
+        self.stop()
+
+    def _start(self) -> None:
+        exe = find_browser()
+        self.browser = exe
+        if not exe:
+            self.error = "No Edge or Chrome found on this computer"
+            return
+        size = config.load().get("look", {}).get("stream_size", "1280x720")
+        profile = config.STATE_DIR / "render-browser"
+        profile.mkdir(parents=True, exist_ok=True)
+        log = open(config.STATE_DIR / "render-browser.log", "ab")
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            with self.lock:
+                self.proc = subprocess.Popen(browser_args(exe, self.url(size), size, profile), stdout=log, stderr=log,
+                                             stdin=subprocess.DEVNULL, creationflags=flags)
+            self.started = time.time()
+            self.error = ""
+        except OSError as e:
+            self.error = f"Couldn't start {Path(exe).name}: {e}"
+
+    def stop(self) -> None:
+        with self.lock:
+            p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    def status(self) -> dict:
+        running = bool(self.proc and self.proc.poll() is None)
+        fresh = time.time() - self.diag_at < 10
+        return {"on": self.want, "running": running, "drawing": running and fresh, "error": self.error,
+                "browser": Path(self.browser).name if self.browser else None, "diag": self.diag if fresh else None,
+                "viewers": self.diag.get("viewers", 0) if fresh else 0}
+
+
+renderer = Renderer()
+
+
+# ---------- the meeting point: TVs offer, the hidden browser answers ----------
+class Hub:
+    def __init__(self):
+        self.offers: dict[str, dict] = {}
+        self.new = asyncio.Event()
+
+    async def offer(self, sdp: str, timeout: float = 20) -> str:
+        oid = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        self.offers[oid] = {"sdp": sdp, "future": fut, "taken": False, "at": time.time()}
+        self.new.set()
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        finally:
+            self.offers.pop(oid, None)
+
+    async def wait(self, timeout: float = 20) -> list[dict]:
+        """The hidden browser asks for TVs waiting to watch (waits a while if there are none)."""
+        end = time.time() + timeout
+        while True:
+            ready = [(k, v) for k, v in self.offers.items() if not v["taken"]]
+            if ready:
+                for _, v in ready:
+                    v["taken"] = True
+                return [{"id": k, "sdp": v["sdp"]} for k, v in ready]
+            left = end - time.time()
+            if left <= 0:
+                return []
+            self.new.clear()
+            try:
+                await asyncio.wait_for(self.new.wait(), left)
+            except asyncio.TimeoutError:
+                return []
+
+    def answer(self, oid: str, sdp: str) -> bool:
+        o = self.offers.get(oid)
+        if not o or o["future"].done():
+            return False
+        o["future"].set_result(sdp)
+        return True
+
+
+hub = Hub()

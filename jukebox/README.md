@@ -130,3 +130,13 @@ Christmas: lights, a tree, presents, Santa and friends and a train on a shelf; n
 zoom, and whether it moves in close while the arm works). Changes show on the TV within seconds.
 
 Christmas models: “Stylized Christmas Pack” by WillowBoxArt (sketchfab.com/willowboxart), CC BY 4.0.
+
+## Slow TV? Let the media server draw the 3D
+
+Owner → TV look → **Draw the 3D on the media server**. The brain starts a hidden Edge (or Chrome) on
+its own computer that draws the jukebox on that computer's graphics card and sends it to the TV as
+live video over the home network (WebRTC, H.264). The TV still plays the music and shows the song
+info. The phone shows the media server's frames per second and graphics chip under that switch.
+Re-run the Windows install line once so the firewall lets the video out. Code: `stream.py`.
+The disc pictures are also put together on the brain into one sheet (`/api/screen/atlas`), made
+when the brain starts, so a TV loads one picture instead of one per album.

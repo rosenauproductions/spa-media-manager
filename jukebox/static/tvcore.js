@@ -5,8 +5,12 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const TOKEN_KEY = 'jbScreenToken';
+  // ?render=KEY: the media server's hidden browser drawing the 3D for a TV. It follows what's
+  // playing but plays nothing itself and never moves the queue.
+  const RENDER = new URLSearchParams(location.search).get('render') || '';
   const core = {
-    token: localStorage.getItem(TOKEN_KEY) || '', now: null, state: null, albums: [], open: true,
+    render: !!RENDER,
+    token: RENDER || localStorage.getItem(TOKEN_KEY) || '', now: null, state: null, albums: [], open: true,
     baseVolume: parseFloat(localStorage.getItem('jbVolume') || '1'), brainVolume: 100, audio: null, ui: {},
   };
   window.JukeboxTV = core;
@@ -135,7 +139,22 @@
   };
   core.flip = (delta) => core.post('/api/screen/flip', { delta }).then((s) => { core.refresh(); return s; }).catch((e) => core.toast(e.message));
 
+  function mirror() {   // render mode: follow the song the TV is playing
+    hook('onReady');
+    core.loadAlbums();
+    let shown = null;
+    const look = async () => {
+      await core.refresh();
+      const now = core.state && core.state.now;
+      const id = now ? now.song.id : null;
+      if (id !== shown) { shown = id; core.now = now; hook('onNow', now); }
+      if (now) hook('onTick', now.position || 0, now.song.duration || 0, now.state !== 'pause');
+    };
+    look(); setInterval(look, 700); setInterval(core.loadAlbums, 10 * 60 * 1000);
+  }
+
   function begin() {
+    if (core.render) return mirror();
     hook('onReady');
     core.loadAlbums(); core.refresh(); core.playNext();
     setInterval(report, 1000); setInterval(core.refresh, 2000); setInterval(core.loadAlbums, 10 * 60 * 1000);

@@ -320,3 +320,31 @@ def test_tv_speed_and_quality(b):
     assert s["screens"][0]["diag"] == {"fps": 24, "quality": "low", "pick": "auto", "gpu": "Mali-G52"}
     assert c.post("/api/admin/settings", json={"look": {"quality": "low"}}).json()["look"]["quality"] == "low"
     assert c.post("/api/admin/settings", json={"look": {"quality": "ultra"}}).json()["look"]["quality"] == "low"
+
+
+def test_stream_meeting_point(b):
+    from jukebox import server, stream
+    c = TestClient(server.app)
+    pid = c.post("/api/screen/pair", json={"name": "TCL"}).json()["pair_id"]
+    h = {"X-Screen-Token": c.get(f"/api/screen/pair/{pid}").json()["token"]}
+    assert c.post("/api/stream/offer", headers=h, json={"sdp": "x"}).status_code == 503   # not drawing
+    assert c.get("/api/stream/wait", headers=h).status_code == 401                        # TVs can't answer
+    k = {"X-Screen-Token": stream.KEY}
+    assert c.get("/api/screen/albums", headers=k).status_code == 200                      # the 3D browser may look
+    assert c.post("/api/stream/diag", headers=k, json={"diag": {"fps": 30, "viewers": 1}}).json()["ok"]
+    assert stream.renderer.diag == {"fps": 30, "viewers": 1}
+
+
+def test_stream_hub_pairs_offer_and_answer():
+    import asyncio
+    from jukebox import stream
+
+    async def go():
+        hub = stream.Hub()
+        tv = asyncio.create_task(hub.offer("offer-sdp", timeout=5))
+        got = await hub.wait(timeout=5)
+        assert got[0]["sdp"] == "offer-sdp"
+        assert hub.answer(got[0]["id"], "answer-sdp")
+        assert await tv == "answer-sdp"
+        assert await hub.wait(timeout=0.1) == []
+    asyncio.run(go())

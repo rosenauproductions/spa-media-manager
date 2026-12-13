@@ -63,9 +63,11 @@ const QUALITY = {
   // for very weak chips: smaller picture, and while nothing moves (no arm, no card flip) it only
   // redraws 8 times a second for the spinning disc and lights
   still: { lines: 432, shadows: false, lights: false, fps: 24, idle: 8 },
+  server: { lines: 1080, shadows: true, lights: true, fps: 30 },   // the media server drawing for a TV
 };
 let qualityPick = 'auto', quality = IS_TV ? 'medium' : 'high';
 function startQuality() {   // old, weak graphics chips start at the lightest setting
+  if (core.render) return 'server';
   return /SGX|Mali-[34]\d\d|Adreno \(TM\) [23]\d\d/i.test(gpuName()) ? 'still' : IS_TV ? 'medium' : 'high';
 }
 function applyQuality() {
@@ -78,6 +80,7 @@ function applyQuality() {
   resize();
 }
 function setQualityPick(pick) {
+  if (core.render) pick = 'server';
   pick = QUALITY[pick] || pick === 'auto' ? pick : 'auto';
   if (pick === qualityPick) return;
   qualityPick = pick;
@@ -107,8 +110,11 @@ function gpuName() {
   return gpu;
 }
 
+// the media server draws at a fixed video size, whatever its hidden window measures
+const RENDER_SIZE = (new URLSearchParams(location.search).get('size') || '').match(/^(\d{3,4})x(\d{3,4})$/);
 function resize() {
-  const w = innerWidth, h = innerHeight;
+  let w = innerWidth, h = innerHeight;
+  if (RENDER_SIZE) { w = +RENDER_SIZE[1]; h = +RENDER_SIZE[2]; renderer.setPixelRatio(1); }
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -524,9 +530,26 @@ function buildTray(albums) {
   discY = 0.014 + RD;
   layoutTrack();
   tray.add(discs);
-  // paint album pictures into the atlas, a few at a time
-  let next = 0;
+  // album pictures: the brain makes one sheet of them all; until it's ready, fetch them a few at a time
+  let next = 0, sheetDone = false;
+  const sheet = async () => {
+    if (sheetDone || atlasCtx !== myCtx) return;
+    try {
+      const r = await fetch('/api/screen/atlas', { headers: { 'X-Screen-Token': core.token } });
+      if (r.status === 200) {
+        const img = await createImageBitmap(await r.blob());
+        if (atlasCtx !== myCtx) return;
+        atlasCtx.drawImage(img, 0, 0, atlas.width, atlas.height);
+        sheetDone = true; next = N; atlasDirty = true; atlasAt = 0;
+        return;
+      }
+    } catch (e) { /* fall back to one at a time */ }
+    setTimeout(sheet, 15000);
+  };
+  const myCtx = atlasCtx;
+  sheet();
   const pump = () => {
+    if (sheetDone) return;
     for (let k = 0; k < 4 && next < N; k++, next++) {
       const i = next, a = albums[i];
       if (a.has_art === false) continue;
@@ -536,7 +559,7 @@ function buildTray(albums) {
     }
     if (next < N) setTimeout(pump, 120);
   };
-  pump();
+  setTimeout(pump, 1500);   // give the sheet a moment first
 }
 let atlasDirty = false, atlasAt = 0;   // the big picture sheet is sent to the graphics chip at most every 2 s
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
@@ -953,6 +976,7 @@ function showState(st) {
   const d = st.display || {};
   cardsOn = d.cards !== false; book.visible = cardsOn;
   applyLook(st.look);
+  if (!core.render) wantStream(!!(st.look && st.look.stream));
   if (lastV !== null && d.v !== lastV) loadSelection(d.dir || 1);
   lastV = d.v;
 }
@@ -981,6 +1005,7 @@ let lastDraw = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
+  if (streamShown) { runTweens(now); return; }   // the media server draws; this TV only keeps time
   const q = QUALITY[quality], busy = tweens.size > 0 || flipping || Math.abs(camFocusTarget - camFocus) > 0.002;
   const cap = q.idle && !busy ? q.idle : q.fps;
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
@@ -999,6 +1024,99 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 
+// ---------- 3D drawn on the media server, sent here as video (jukebox/stream.py) ----------
+let streamShown = false, streamWanted = false, streamPc = null, streamTry = null, streamFails = 0;
+const video = document.createElement('video');
+video.id = 'stream'; video.muted = true; video.playsInline = true; video.autoplay = true;
+document.body.insertBefore(video, canvas.nextSibling);
+function iceDone(pc) {   // the home network needs no outside servers: wait for local addresses, max 3 s
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((res) => {
+    const t = setTimeout(res, 3000);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+}
+function showStream(on) {
+  streamShown = on;
+  document.body.classList.toggle('streaming', on);
+  if (!on) lastDraw = 0;
+}
+function wantStream(on) {
+  if (on === streamWanted) return;
+  streamWanted = on; streamFails = 0;
+  if (on) connectStream(); else { clearTimeout(streamTry); dropStream(); }
+}
+function dropStream() {
+  if (streamPc) { try { streamPc.close(); } catch (e) { /* gone */ } streamPc = null; }
+  video.srcObject = null; showStream(false);
+}
+async function connectStream() {
+  clearTimeout(streamTry);
+  if (!streamWanted || !window.RTCPeerConnection) return;
+  dropStream();
+  const pc = streamPc = new RTCPeerConnection({ iceServers: [] });
+  const tr = pc.addTransceiver('video', { direction: 'recvonly' });
+  try {   // H.264 first: every TV can play it in hardware
+    const caps = RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video');
+    if (caps && tr.setCodecPreferences) tr.setCodecPreferences([...caps.codecs].sort((a, b) => (b.mimeType === 'video/H264') - (a.mimeType === 'video/H264')));
+  } catch (e) { /* keep the default order */ }
+  pc.ontrack = (e) => { video.srcObject = e.streams[0] || new MediaStream([e.track]); video.play().catch(() => {}); };
+  video.onplaying = () => { if (streamPc === pc) { streamFails = 0; showStream(true); } };
+  pc.onconnectionstatechange = () => {
+    if (streamPc !== pc) return;
+    if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) retryStream();
+  };
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await iceDone(pc);
+    const r = await core.post('/api/stream/offer', { sdp: pc.localDescription.sdp });
+    if (streamPc !== pc) return;
+    await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
+    streamTry = setTimeout(() => { if (!streamShown && streamPc === pc) retryStream(); }, 12000);
+  } catch (e) { if (streamPc === pc) retryStream(); }
+}
+function retryStream() {   // draw here meanwhile, and try again
+  dropStream(); streamFails++;
+  if (streamWanted) streamTry = setTimeout(connectStream, Math.min(30000, 3000 * streamFails));
+}
+
+// the media server's side: answer each TV that wants to watch, with this canvas as the video
+const viewers = new Set();
+async function serveStream() {
+  for (;;) {
+    try {
+      const r = await core.api('/api/stream/wait');
+      for (const o of r.offers) answerViewer(o).catch((e) => console.error('viewer', e));
+    } catch (e) { await new Promise((res) => setTimeout(res, 3000)); }
+  }
+}
+async function answerViewer(o) {
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  await pc.setRemoteDescription({ type: 'offer', sdp: o.sdp });
+  const ms = canvas.captureStream(30);
+  ms.getVideoTracks().forEach((t) => { t.contentHint = 'detail'; pc.addTrack(t, ms); });
+  await pc.setLocalDescription(await pc.createAnswer());
+  await iceDone(pc);
+  await core.post('/api/stream/answer', { id: o.id, sdp: pc.localDescription.sdp });
+  pc.onconnectionstatechange = async () => {
+    if (pc.connectionState === 'connected') {
+      viewers.add(pc);
+      for (const snd of pc.getSenders()) {
+        const p = snd.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
+        p.encodings[0].maxBitrate = 8000000; p.encodings[0].maxFramerate = 30;
+        snd.setParameters(p).catch(() => {});
+      }
+    }
+    if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) { viewers.delete(pc); pc.close(); ms.getTracks().forEach((t) => t.stop()); }
+  };
+}
+function serverDiag() {
+  setInterval(() => {
+    const d = core.diag || {};
+    core.post('/api/stream/diag', { diag: { fps: d.fps, gpu: d.gpu, size: d.size, viewers: viewers.size } }).catch(() => {});
+  }, 3000);
+}
+
 // ---------- go ----------
 window.J3D = { get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
 $('credit').textContent = cab.credit;
@@ -1006,6 +1124,7 @@ $('credit').textContent = cab.credit;
   try { await loadCabinet(); } catch (e) { location.replace('/tv?look=classic'); return; }
   window.J3D_OK = true;
   $('loading').classList.add('hidden');
+  if (core.render) { document.body.classList.add('render'); setQualityPick('server'); serveStream(); serverDiag(); }
   requestAnimationFrame(frame);
   core.start({
     onReady() {

@@ -8,13 +8,14 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import art as art_mod, brain as brain_mod, config, sources
+from . import art as art_mod, brain as brain_mod, config, sources, stream
 from .brain import BrainError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -67,6 +68,8 @@ def joined_guest(request: Request, response: Response) -> str:
 
 def screen(request: Request) -> str:
     token = request.headers.get("X-Screen-Token") or request.query_params.get("t")
+    if token and hmac.compare_digest(token, stream.KEY):   # the media server's hidden 3D browser
+        return token
     if not B().screen_ok(token):
         raise HTTPException(401, "This TV isn't paired yet")
     return token
@@ -160,6 +163,13 @@ def search(q: str):
 
 @app.get("/api/art/{item_id}")
 def art(item_id: str, size: int = 500):
+    f = _art_file(item_id, size)
+    t = f.with_suffix(".type")
+    return FileResponse(f, media_type=t.read_text() if t.exists() else "image/jpeg",
+                        headers={"Cache-Control": "public, max-age=604800"})
+
+
+def _art_file(item_id: str, size: int):
     size = max(64, min(1000, size))
     safe = "".join(c for c in item_id if c.isalnum() or c in "-_")[:64]
     f = config.ART_CACHE / f"{safe}_{size}"
@@ -178,9 +188,78 @@ def art(item_id: str, size: int = 500):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(got[0])
         f.with_suffix(".type").write_text(got[1])
-    t = f.with_suffix(".type")
-    return FileResponse(f, media_type=t.read_text() if t.exists() else "image/jpeg",
-                        headers={"Cache-Control": "public, max-age=604800"})
+    return f
+
+
+# --- every disc's picture on one sheet, so the TV loads one image instead of a thousand ---
+_atlas = {"building": None, "done": 0, "total": 0}
+_atlas_lock = threading.Lock()
+
+
+def _atlas_plan(albums: list[dict]):
+    import hashlib as _h
+    import math
+    grid = max(1, math.ceil(math.sqrt(len(albums))))
+    cell = max(16, min(64, 2048 // grid))   # the same sizes the TV uses
+    key = _h.sha1(("|".join(a["id"] for a in albums) + f"/{cell}").encode()).hexdigest()[:16]
+    return grid, cell, config.DATA_DIR / "atlas" / f"{key}.jpg"
+
+
+def _build_atlas(albums: list[dict]) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from PIL import Image
+    grid, cell, out = _atlas_plan(albums)
+    sheet = Image.new("RGB", (grid * cell, grid * cell), (201, 206, 214))
+    _atlas.update(done=0, total=len(albums))
+
+    def one(i_a):
+        i, a = i_a
+        try:
+            if a.get("has_art") is not False:
+                with Image.open(_art_file(a["id"], 64)) as im:
+                    pic = im.convert("RGB").resize((cell, cell))
+                with _atlas_lock:
+                    sheet.paste(pic, ((i % grid) * cell, (i // grid) * cell))
+        except Exception:
+            pass   # no picture: the disc keeps its plain label
+        _atlas["done"] += 1
+
+    try:
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(one, enumerate(albums)))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        for old in out.parent.glob("*.jpg"):
+            old.unlink(missing_ok=True)
+        tmp = out.with_suffix(".part")
+        sheet.save(tmp, "JPEG", quality=85)
+        tmp.replace(out)
+    finally:
+        _atlas["building"] = None
+
+
+def atlas_warm() -> dict:
+    """Start making the sheet if it's missing (the brain does this on start, ahead of any TV)."""
+    try:
+        albums = B().albums()
+    except Exception:
+        return {"ready": False}
+    if not albums:
+        return {"ready": False}
+    _, _, out = _atlas_plan(albums)
+    if out.exists():
+        return {"ready": True, "file": out}
+    if not _atlas["building"]:
+        _atlas["building"] = threading.Thread(target=_build_atlas, args=(albums,), daemon=True)
+        _atlas["building"].start()
+    return {"ready": False, "done": _atlas["done"], "total": _atlas["total"]}
+
+
+@app.get("/api/screen/atlas")
+def screen_atlas(token: str = Depends(screen)):
+    a = atlas_warm()
+    if a["ready"]:
+        return FileResponse(a["file"], media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+    return JSONResponse({"progress": a.get("done", 0), "total": a.get("total", 0)}, status_code=202)
 
 
 @app.get("/api/qr")
@@ -297,6 +376,7 @@ def _public_settings() -> dict:
         src[k] = ("••••" + src[k][-4:] if k == "jellyfin_api_key" else "•••• (saved)") if src.get(k) else ""
     b = B()
     return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"], "look": s["look"],
+            "stream": stream.renderer.status(),
             "category": b.st["display"].get("category", "all"),
             "no_repeat_minutes": s["no_repeat_minutes"], "session": b.session_settings(), "hours": b.hours_public(),
             "screens": [{"id": t[:8], **v, "diag": b.diag.get(t)} for t, v in b.st["screens"].items()]}
@@ -346,6 +426,10 @@ def set_settings(body: dict = Body(...)):
                 out[k] = bool(lk[k])
         if lk.get("quality") in QUALITIES:
             out["quality"] = lk["quality"]
+        if "stream" in lk:
+            out["stream"] = bool(lk["stream"])
+        if lk.get("stream_size") in ("1280x720", "1920x1080"):
+            out["stream_size"] = lk["stream_size"]
         changes["look"] = out
     if "cards" in body:
         changes["cards"] = bool(body["cards"])
@@ -360,7 +444,57 @@ def set_settings(body: dict = Body(...)):
         h = body["hours"]
         changes["hours"] = {k: h[k] for k in ("enabled", "days", "wake", "sleep") if k in h}
     config.save(changes)
+    if "look" in changes:
+        stream.renderer.sync()
     return _public_settings()
+
+
+# --- the 3D drawn on this computer and sent to the TV as video (stream.py) ---
+def _render_key(request: Request) -> None:
+    k = request.headers.get("X-Screen-Token") or request.query_params.get("key") or ""
+    if not hmac.compare_digest(k, stream.KEY):
+        raise HTTPException(401, "Only the media server's 3D browser")
+
+
+@app.post("/api/stream/offer")
+async def stream_offer(body: dict = Body(...), token: str = Depends(screen)):
+    if not stream.renderer.status()["running"]:
+        raise HTTPException(503, "The media server isn't drawing the jukebox right now")
+    try:
+        return {"sdp": await stream.hub.offer(str(body.get("sdp", "")))}
+    except TimeoutError:
+        raise HTTPException(504, "The media server's 3D browser didn't answer")
+
+
+@app.get("/api/stream/wait", dependencies=[Depends(_render_key)])
+async def stream_wait():
+    return {"offers": await stream.hub.wait()}
+
+
+@app.post("/api/stream/answer", dependencies=[Depends(_render_key)])
+def stream_answer(body: dict = Body(...)):
+    return {"ok": stream.hub.answer(str(body.get("id", "")), str(body.get("sdp", "")))}
+
+
+@app.post("/api/stream/diag", dependencies=[Depends(_render_key)])
+def stream_diag(body: dict = Body(...)):
+    import time as _t
+    d = body.get("diag") or {}
+    stream.renderer.diag = {k: d[k] for k in ("fps", "gpu", "size", "viewers") if k in d and isinstance(d[k], (int, float, str))}
+    stream.renderer.diag_at = _t.time()
+    return {"ok": True}
+
+
+@app.on_event("startup")
+def _start_stream():
+    stream.renderer.sync()
+    threading.Thread(target=atlas_warm, daemon=True).start()   # disc pictures ready before the TV asks
+
+
+@app.on_event("shutdown")
+def _stop_stream():
+    stream.renderer.want = False
+    stream.renderer.stop()
 
 
 @app.get("/api/admin/source/test", dependencies=[Depends(admin)])

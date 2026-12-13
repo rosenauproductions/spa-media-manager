@@ -82,6 +82,12 @@ Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settin
 Say "Opening port $Port in Windows Firewall"
 Get-NetFirewallRule -DisplayName 'Jukebox brain' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'Jukebox brain' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Any | Out-Null
+# the 3D stream to the TV (Owner -> TV look -> "Draw the 3D on the media server") goes out through Edge or Chrome
+Get-NetFirewallRule -DisplayName 'Jukebox 3D stream' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+foreach ($b in @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+                 "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")) {
+    if (Test-Path $b) { New-NetFirewallRule -DisplayName 'Jukebox 3D stream' -Direction Inbound -Program $b -Protocol UDP -Action Allow -Profile Any | Out-Null }
+}
 
 # 6. Start it and check
 Say 'Starting the jukebox'
