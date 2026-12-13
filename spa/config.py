@@ -48,6 +48,8 @@ DEFAULTS: dict = {
         "video_volume": 80,
         "mpv_extra_args": [],
     },
+    # Jukebox spin-off (Jellyfin + Fire TV app, branch "jukebox"). Off: the Jukebox tab stays hidden.
+    "jukebox": {"enabled": False, "url": ""},
     # Logo shown on top of videos and pictures (a "bug" like TV channels use).
     "branding": {
         "overlay": False,
