@@ -197,6 +197,9 @@ if command -v ss >/dev/null && ss -ltn 'sport = :6600' | grep -q LISTEN && ! sys
   echo "Port 6600 is in use by: $(ss -ltnp 'sport = :6600' | grep -o 'users:(([^)]*' | head -1)"
 fi
 if ! systemctl restart mpd.service; then
+  # Last resort: free the port from OwnTone or a leftover per-user MPD, then try again.
+  if ss -ltnp 'sport = :6600' 2>/dev/null | grep -q owntone; then systemctl stop owntone; fi
+  pkill -u "$SPA_USER" -x mpd 2>/dev/null || true
   sleep 3
   systemctl reset-failed mpd.service 2>/dev/null || true
   if ! systemctl restart mpd.service; then
