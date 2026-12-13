@@ -271,13 +271,6 @@ class Player:
         branding = config.load_settings().get("branding", {})
         if not branding.get("overlay"):
             self.clear_overlay()
-        self.resume_music()
-        if self.stats_on:
-            try:
-                self.mpv.command("osd-overlay", 1, "none", "")
-            except Exception:
-                pass
-            self.stats_on = False
             return
         try:
             sw = int(self.mpv.command("get_property", "osd-width").get("data") or 0)
@@ -419,6 +412,7 @@ class Player:
     def idle_screen(self, label: str) -> None:
         """Nothing to play: show the SpaCast logo with how to connect (or black when blanked)."""
         self.clear_overlay()
+        self.resume_music()  # a video with sound may have paused the music
         if label == "Screen blanked":
             if self.idle_sig != "blank":
                 self.mpv.command("stop")
