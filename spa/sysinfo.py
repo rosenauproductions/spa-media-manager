@@ -147,3 +147,21 @@ def quick_tunnel_url() -> str | None:
         return None
     found = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", out)
     return found[-1] if found else None
+
+
+def screen_modes() -> dict:
+    """HDMI modes the TV offers (from the kernel), best first, and whether a screen is plugged in."""
+    import glob
+
+    modes: list[str] = []
+    connected = False
+    for d in sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*")):
+        try:
+            if Path(d, "status").read_text().strip() == "connected":
+                connected = True
+            for m in Path(d, "modes").read_text().split():
+                if m not in modes:
+                    modes.append(m)
+        except OSError:
+            continue
+    return {"connected": connected, "modes": modes}

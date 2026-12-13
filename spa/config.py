@@ -33,6 +33,11 @@ DEFAULTS: dict = {
     "signage": {
         "image_seconds": 10,
         "hwdec": "v4l2m2m-copy",
+        # HDMI mode for the screen: "auto" (the TV's preferred) or e.g. "1920x1080", "1280x720".
+        "resolution": "auto",
+        # How pictures/videos fill the screen: "fit" (whole picture, may letterbox),
+        # "fill" (fill the screen, crops edges) or "stretch".
+        "fit": "fit",
         "mpv_extra_args": [],
     },
 }

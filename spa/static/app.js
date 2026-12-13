@@ -487,6 +487,25 @@ VIEWS.screen = async (v) => {
     const def = h("select", {}, h("option", { value: "all" }, "All videos & images"), d.playlists.map((p) => h("option", { value: p.id }, p.name)));
     def.value = d.default_playlist || "all";
     const secs = h("input", { type: "number", min: 1, value: d.image_seconds });
+    const disp = await api("/api/signage/display").catch(() => ({ resolution: "auto", fit: "fit", hwdec: "v4l2m2m-copy", modes: [] }));
+    const common = ["1920x1080", "1280x720"];
+    const resSel = h("select", {}, h("option", { value: "auto" }, "Auto (the TV's choice)"),
+      [...new Set([...common, ...(disp.modes || [])])].filter((m) => !disp.modes.length || disp.modes.includes(m) || common.includes(m))
+        .map((m) => h("option", { value: m }, m === "1920x1080" ? "1080p (1920×1080)" : m === "1280x720" ? "720p (1280×720)" : m.replace("x", "×"))));
+    resSel.value = disp.resolution;
+    const fitSel = h("select", {}, h("option", { value: "fit" }, "Fit: show everything (may add black bars)"),
+      h("option", { value: "fill" }, "Fill: no black bars (trims edges)"), h("option", { value: "stretch" }, "Stretch to the screen"));
+    fitSel.value = disp.fit;
+    const decSel = h("select", {}, h("option", { value: "v4l2m2m-copy" }, "Hardware (recommended)"),
+      h("option", { value: "v4l2m2m" }, "Hardware, direct (try if choppy)"), h("option", { value: "auto-safe" }, "Automatic"), h("option", { value: "no" }, "Software (slow)"));
+    decSel.value = disp.hwdec;
+    v.append(h("div", { class: "card" }, h("h2", {}, "TV picture"),
+      field("Resolution", resSel),
+      h("p", { class: "small muted" }, disp.connected === false ? "No TV detected on HDMI right now." : "720p is smoothest on a Pi 3. 1080p is sharper. The screen restarts for a moment when you save."),
+      field("Fit to screen", fitSel), field("Video decoding", decSel),
+      h("div", { class: "row end" }, btn("Save picture settings", async () => {
+        await act(() => api("/api/signage/settings", { method: "PUT", body: { resolution: resSel.value, fit: fitSel.value, hwdec: decSel.value } }), "Saved. The screen restarts now"); reload();
+      }, "primary"))));
     v.append(h("div", { class: "card" }, h("h2", {}, "Screen settings"),
       field("Default playlist (plays when no schedule matches)", def),
       field("Seconds to show each image (unless set per image)", secs),

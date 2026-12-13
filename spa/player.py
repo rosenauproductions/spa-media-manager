@@ -130,6 +130,14 @@ def mpv_args(settings: dict) -> list[str]:
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         # Pi OS Lite: draw straight to the HDMI screen with no desktop.
         args += ["--vo=gpu", "--gpu-context=drm"]
+        res = s.get("resolution") or "auto"
+        if res != "auto":
+            args.append(f"--drm-mode={res}")
+    fit = s.get("fit") or "fit"
+    if fit == "fill":
+        args.append("--panscan=1.0")
+    elif fit == "stretch":
+        args.append("--keepaspect=no")
     args += list(s.get("mpv_extra_args") or [])
     if os.environ.get("SPA_MPV_ARGS"):
         args += os.environ["SPA_MPV_ARGS"].split()

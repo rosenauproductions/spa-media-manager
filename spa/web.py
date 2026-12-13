@@ -7,6 +7,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import uuid
@@ -632,7 +633,33 @@ def signage_settings(body: dict = Body(...)):
             d["blank"] = bool(body["blank"])
     if "image_seconds" in body:
         config.save_settings({"signage": {"image_seconds": max(1, int(body["image_seconds"]))}})
+    display = {}
+    if "resolution" in body:
+        res = str(body["resolution"])
+        if res != "auto" and not re.fullmatch(r"\d{3,4}x\d{3,4}(@\d{2,3})?", res):
+            bad("Bad resolution")
+        display["resolution"] = res
+    if "fit" in body:
+        if body["fit"] not in ("fit", "fill", "stretch"):
+            bad("Bad fit")
+        display["fit"] = body["fit"]
+    if "hwdec" in body:
+        if body["hwdec"] not in ("v4l2m2m-copy", "v4l2m2m", "auto-safe", "no"):
+            bad("Bad decoder")
+        display["hwdec"] = body["hwdec"]
+    if display:
+        current = config.load_settings()["signage"]
+        if any(current.get(k) != v for k, v in display.items()):
+            config.save_settings({"signage": display})
+            sysinfo.admin("restart-player")  # the player picks up display changes on start
     return {"ok": True}
+
+
+@app.get("/api/signage/display")
+def signage_display():
+    s = config.load_settings()["signage"]
+    return {"resolution": s.get("resolution", "auto"), "fit": s.get("fit", "fit"),
+            "hwdec": s.get("hwdec", "v4l2m2m-copy"), **sysinfo.screen_modes()}
 
 
 @app.post("/api/signage/play-now")
