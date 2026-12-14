@@ -1349,7 +1349,9 @@ function copyOut() {
   out.g.imageSmoothingEnabled = true; out.g.imageSmoothingQuality = 'high';
   out.g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, r.w, r.h);   // shrink the supersampled drawing
   const now = performance.now();
-  if (!out.rect || ['x', 'y', 'w', 'h'].some((q) => out.rect[q] !== r[q])) { out.rect = r; backdropDue = now + 800; }
+  // a new still whenever the window moves on screen or the view changes (zoom, tilt, up/down)
+  const viewKey = camera.matrixWorld.elements.map((n) => n.toFixed(4)).join() + camera.fov;
+  if (!out.rect || out.view !== viewKey || ['x', 'y', 'w', 'h'].some((q) => out.rect[q] !== r[q])) { out.rect = r; out.view = viewKey; backdropDue = now + 800; }
   if (backdropDue && now > backdropDue && portalOn()) { backdropDue = now + 60000; sendBackdrop(w, h, r); }
 }
 const OVERSCAN = 1.5;   // the cabinet still reaches past the screen edges, so the owner can move it around
@@ -1368,9 +1370,13 @@ function sendBackdrop(w, h, r) {
   resize();
   // cut the hole, its edges fading out so the window video blends in under them
   g.globalCompositeOperation = 'destination-out';
+  // where the window reaches the screen edge, the hole runs right out to the picture's edge (no frame left there)
+  const L = r.x <= 0, T = r.y <= 0, R = r.x + r.w >= w, D = r.y + r.h >= h;
   for (let i = 0; i < FEATHER; i++) {
     g.fillStyle = `rgba(0,0,0,${(i + 1) / FEATHER})`;
-    g.fillRect(ox + r.x + i + 2, oy + r.y + i + 2, r.w - 2 * (i + 2), r.h - 2 * (i + 2));
+    const x0 = L ? 0 : ox + r.x + i + 2, y0 = T ? 0 : oy + r.y + i + 2;
+    const x1 = R ? W : ox + r.x + r.w - i - 2, y1 = D ? H : oy + r.y + r.h - i - 2;
+    g.fillRect(x0, y0, x1 - x0, y1 - y0);
   }
   c.toBlob((blob) => {
     if (!blob) return;
