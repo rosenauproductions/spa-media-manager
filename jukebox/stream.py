@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -72,7 +73,11 @@ def prefer_gpu(exe: str, fast: bool) -> None:
         pass
 
 
-def browser_args(exe: str, url: str, size: str, profile: Path, fast: bool = True) -> list[str]:
+# ways to reach the graphics card on Windows, tried in turn until the strong card answers
+ANGLES = ("d3d11", "vulkan", "gl", "d3d11on12")
+
+
+def browser_args(exe: str, url: str, size: str, profile: Path, fast: bool = True, angle: str = "d3d11") -> list[str]:
     args = [exe, "--headless=new", "--no-first-run", "--no-default-browser-check", "--mute-audio",
             f"--user-data-dir={profile}", f"--window-size={size.replace('x', ',')}",
             "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
@@ -80,7 +85,9 @@ def browser_args(exe: str, url: str, size: str, profile: Path, fast: bool = True
             "--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--disable-features=Translate,WebRtcHideLocalIpsWithMdns",
             "--force-webrtc-ip-handling-policy=default"]
     if sys.platform == "win32":
-        args.append("--use-angle=d3d11")     # a real graphics card, not software drawing
+        args += ["--use-gl=angle", f"--use-angle={angle}"]     # a real graphics card, not software drawing
+        if angle == "vulkan":
+            args.append("--enable-features=Vulkan")
         if fast:
             args.append("--force_high_performance_gpu")   # the GTX 1060 rather than the built-in Intel chip
         args.append("--no-sandbox")          # the brain runs as SYSTEM, where the browser's sandbox won't start;
@@ -108,6 +115,9 @@ class Renderer:
         self.thread: threading.Thread | None = None
         self.fast = False      # which card the running browser was started on
         self.size = "1280x720"
+        self.angle_i = 0       # which of ANGLES this start uses
+        self.gave_up = False   # the strong card couldn't be reached: stay on whatever draws
+        self.note = ""
 
     def url(self, size: str = "1280x720") -> str:
         port = int(os.environ.get("JUKEBOX_PORT", "8097"))
@@ -119,6 +129,7 @@ class Renderer:
         self.want = bool(look.get("stream"))
         if self.want and self.proc is not None and (bool(look.get("stream_fast", False)) != self.fast
                                                     or look.get("stream_size", "1280x720") != self.size):
+            self.angle_i, self.gave_up, self.note = 0, False, ""
             self.stop()        # card or size changed: the keeper starts it again with the new one
         if self.want and not (self.thread and self.thread.is_alive()):
             self.thread = threading.Thread(target=self._keep, name="jukebox-render", daemon=True)
@@ -139,11 +150,26 @@ class Renderer:
                 if self.proc is not None:
                     fails += 1
                     self.error = f"The 3D browser stopped (code {self.proc.poll()}) without drawing: {self._log_tail()}"
+                    if sys.platform == "win32" and self.fast and not self.gave_up and self.angle_i < len(ANGLES) - 1:
+                        self.angle_i += 1      # that way to the NVIDIA card didn't work: try the next
                 self._start()
+            elif self._wrong_card():
+                self.angle_i += 1
+                if self.angle_i >= len(ANGLES):
+                    self.angle_i, self.gave_up = 0, True
+                    self.note = "The NVIDIA card couldn't be reached from the background service, so the built-in graphics draw it"
+                self.stop()
             elif time.time() - self.started > 60:
                 fails = 0
             time.sleep(min(60, 3 * (1 + fails)))
         self.stop()
+
+    def _wrong_card(self) -> bool:
+        """The owner asked for the NVIDIA card, but the browser reports another one."""
+        if sys.platform != "win32" or not self.fast or self.gave_up or time.time() - self.diag_at > 10:
+            return False
+        gpu = str(self.diag.get("gpu", ""))
+        return bool(gpu) and not re.search(r"nvidia|geforce|quadro|rtx|gtx", gpu, re.I)
 
     def _start(self) -> None:
         exe = find_browser()
@@ -155,6 +181,7 @@ class Renderer:
         size = self.size = look.get("stream_size", "1280x720")
         self.fast = bool(look.get("stream_fast", False))
         prefer_gpu(exe, self.fast)
+        self.diag, self.diag_at = {}, 0.0   # forget the last start's report (its graphics card)
         self._kill_strays()
         profile = config.STATE_DIR / "render-browser"
         profile.mkdir(parents=True, exist_ok=True)
@@ -162,7 +189,8 @@ class Renderer:
         try:
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             with self.lock:
-                self.proc = subprocess.Popen(browser_args(exe, self.url(size), size, profile, self.fast), stdout=log, stderr=log,
+                self.proc = subprocess.Popen(browser_args(exe, self.url(size), size, profile, self.fast,
+                                                          ANGLES[self.angle_i] if self.fast else "d3d11"), stdout=log, stderr=log,
                                              stdin=subprocess.DEVNULL, creationflags=flags)
             self.started = time.time()
         except OSError as e:
@@ -210,7 +238,8 @@ class Renderer:
             self.error = ""
         return {"on": self.want, "running": running, "drawing": running and fresh, "error": self.error,
                 "browser": Path(self.browser).name if self.browser else None, "diag": self.diag if fresh else None,
-                "viewers": self.diag.get("viewers", 0) if fresh else 0}
+                "viewers": self.diag.get("viewers", 0) if fresh else 0, "note": self.note,
+                "angle": ANGLES[self.angle_i] if self.fast else "d3d11"}
 
 
 renderer = Renderer()

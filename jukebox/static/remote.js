@@ -269,8 +269,8 @@
     const e = $('stream-state'); if (!st || !st.on) { e.textContent = ''; return; }
     const d = st.diag;
     e.textContent = st.error ? 'Media server: ' + st.error
-      : d ? `Media server drawing: ${d.fps} frames/s · ${d.size} · ${d.viewers} TV${d.viewers === 1 ? '' : 's'} watching${d.detail ? ' · ' + d.detail : ''}${d.gpu ? ' · ' + d.gpu : ''}`
-      : st.running ? 'Media server is starting its 3D browser…' : 'Media server: starting…';
+      : d ? `Media server drawing: ${d.fps} frames/s · ${d.size} · ${d.viewers} TV${d.viewers === 1 ? '' : 's'} watching${d.detail ? ' · ' + d.detail : ''}${d.gpu ? ' · ' + d.gpu : ''} · way in: ${st.angle || ''}${st.note ? ' · ' + st.note : ''}`
+      : st.running ? `Media server is starting its 3D browser… (trying ${st.angle || ''})` : 'Media server: starting…';
   }
   function lookLabels() {
     $('lk-tilt-v').textContent = $('lk-tilt').value + '°'; $('lk-side-v').textContent = $('lk-side').value + '°';
