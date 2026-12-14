@@ -369,6 +369,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
+OFF_FX = ("show", "bubbles", "glow", "lights", "shadows", "shine", "spin", "snow")
 PLACES = ("cards", "now", "next", "join", "window", "front")   # cards, Now playing, Up next, QR box, streamed window, cabinet still
 QUALITIES = ("auto", "high", "medium", "game", "low", "still")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
@@ -431,6 +432,8 @@ def set_settings(body: dict = Body(...)):
         for k in ("follow", "snow", "body", "portal"):
             if k in lk:
                 out[k] = bool(lk[k])
+        if isinstance(lk.get("off"), dict):   # heavy effects switched off on a TV that draws itself
+            out["off"] = {k: bool(lk["off"].get(k)) for k in OFF_FX}
         if isinstance(lk.get("rig"), dict):   # size and place of the whole changer
             rg = lk["rig"]
             out["rig"] = {"s": round(max(0.4, min(1.6, float(rg.get("s", 1)))), 3),

@@ -116,10 +116,10 @@
       <h2>Scene</h2>
       <label class="field">Lights inside<select id="lk-lights"><option value="bubbler">Bubble tubes (color wheel)</option><option value="christmas">Christmas (lights, tree, train)</option><option value="neon">Neon</option><option value="classic">Classic warm</option><option value="dim">Dim</option></select></label>
       <label class="check"><input id="lk-snow" type="checkbox"> Falling snow</label>
-      <label class="field">Disc changer<select id="lk-changer"><option value="v1">Track loop (version 1)</option><option value="v2">Upright wheel through the floor (version 2)</option></select></label>
-      <h3>Changer size and place</h3>
-      <p class="small dim">The whole changer (discs, turntable and arm) as one piece inside the cabinet.</p>
-      <label class="field">Size <span id="rg-s-v" class="dim"></span><input id="rg-s" class="rg" data-k="s" data-d="1" type="range" min="0.4" max="1.6" step="0.01"></label>
+      <label class="field">Disc changer<select id="lk-changer"><option value="v2">Upright wheel through the floor (version 2)</option><option value="v1">Track loop (version 1)</option></select></label>
+      <h3>CD size and changer place</h3>
+      <p class="small dim">Bigger CDs make the wheel, turntable and arm grow with them; it all stays inside the cabinet (the sliders stop where it would no longer fit).</p>
+      <label class="field">CD size <span id="rg-s-v" class="dim"></span><input id="rg-s" class="rg" data-k="s" data-d="1" type="range" min="0.4" max="1.6" step="0.01"></label>
       <label class="field">Left / right <span id="rg-x-v" class="dim"></span><input id="rg-x" class="rg" data-k="x" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
       <label class="field">Up / down <span id="rg-y-v" class="dim"></span><input id="rg-y" class="rg" data-k="y" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
       <label class="field">Forward / back <span id="rg-z-v" class="dim"></span><input id="rg-z" class="rg" data-k="z" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
@@ -169,6 +169,19 @@
       <div class="otab" data-otab="tv">
       <h2>Picture</h2>
       <label class="field">Picture quality<select id="lk-quality"><option value="auto">Auto (lowers itself if the TV is slow)</option><option value="high">High</option><option value="medium">Medium</option><option value="game">Game mode (simple lighting, much faster on old TVs)</option><option value="low">Low</option><option value="still">Still (for very slow TVs: redraws only when something moves)</option></select></label>
+      <h3>Heavy effects (when the TV draws the 3D itself)</h3>
+      <p class="small dim">Untick to switch an effect off and watch the TV's frames a second (TVs list below). The media server's picture keeps them all.</p>
+      <div id="off-list">
+      <label class="check"><input type="checkbox" data-off="show"> Light show (bubble tubes, colour wheel, bulbs)</label>
+      <label class="check"><input type="checkbox" data-off="bubbles"> Bubbles in the tubes</label>
+      <label class="check"><input type="checkbox" data-off="glow"> Glow spots</label>
+      <label class="check"><input type="checkbox" data-off="lights"> Coloured lights</label>
+      <label class="check"><input type="checkbox" data-off="shadows"> Shadows</label>
+      <label class="check"><input type="checkbox" data-off="shine"> Shiny metal and rainbow disc reflections</label>
+      <label class="check"><input type="checkbox" data-off="spin"> Spinning record</label>
+      <label class="check"><input type="checkbox" data-off="snow"> Snow</label>
+      </div>
+      <div class="row"><button class="ghost" id="off-all">All effects off</button><button class="ghost" id="off-none">All back on</button></div>
       <h3>Draw on the media server</h3>
       <label class="check"><input id="lk-stream" type="checkbox"> Draw the 3D on the media server and send it to the TV as video (for slow TVs)</label>
       <label class="check"><input id="lk-fast" type="checkbox"> Draw it on the NVIDIA card (untick for the built-in Intel graphics)</label>

@@ -27,7 +27,7 @@ const CABINETS = {
 };
 const cab = CABINETS.w412;
 // v2: the vertical wheel changer (like the real one in Chris's photo); v1: the track loop. Switching reloads the page.
-const V2 = (() => { try { return localStorage.getItem('jbLayout') === 'v2'; } catch (e) { return false; } })();
+const V2 = (() => { try { return localStorage.getItem('jbLayout') !== 'v1'; } catch (e) { return true; } })();   // v2 is the default
 const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
 const B = cab.box;
 
@@ -126,6 +126,7 @@ function applyQuality() {
   try {   // lamp and fx are made further down; before then there's nothing to switch
     lamp.castShadow = q.shadows;
     fx.traverse((o) => { if (o.isPointLight) o.visible = q.lights; });
+    applyOff();
   } catch (e) { /* not built yet */ }
   resize();
 }
@@ -266,7 +267,7 @@ const glowTex = canvasTex(64, 64, (g, w) => {
 });
 function glow(color, size, opacity = 0.5) {
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity }));
-  sp.scale.setScalar(size); return sp;
+  sp.userData.glow = true; sp.scale.setScalar(size); return sp;
 }
 const fx = new THREE.Group(); inside.add(fx);
 let fxStyle = null, fxTick = null;
@@ -323,7 +324,7 @@ const LIGHT_SHOWS = {
     for (let k = 0; k < nB; k++) {
       const b = new THREE.Mesh(new THREE.SphereGeometry((0.004 + Math.random() * 0.003) * bs, 8, 6), bubbleMat);
       b.userData = { u: Math.random() * 0.5, sp: (0.03 + Math.random() * 0.03) * bv, side: k % 2, ph: Math.random() * 6 };
-      fx.add(b); bubbles.push(b);
+      b.userData.bubble = true; fx.add(b); bubbles.push(b);
     }
     const lights = addLights([0xff4060, 0x40a0ff]);
     let frameN = 0;
@@ -491,7 +492,7 @@ function snowTick(t, dt) {
 // the owner's lighting: overall brightness, room light, cabinet lamp, colour light, glow (look.light)
 function applyLighting() {
   const L = look.light || {}, style = fxStyle || '';
-  renderer.toneMappingExposure = (QUALITY[quality] && QUALITY[quality].game ? 1.25 : 1.05) * (L.bright ?? 1);
+  renderer.toneMappingExposure = ((QUALITY[quality] && QUALITY[quality].game) || shineOff ? 1.25 : 1.05) * (L.bright ?? 1);
   key.intensity = 1.4 * (L.room ?? 1); ambient.intensity = 0.6 * (L.room ?? 1);
   lamp.intensity = (style.startsWith('dim') ? 1.6 : style.startsWith('classic') ? 4.5 : 3.4) * (L.lamp ?? 1);
   fill.intensity = (style.startsWith('dim') ? 0.2 : 0.6) * (L.lamp ?? 1);
@@ -508,9 +509,28 @@ function setLights(style) {
   fx.clear();
   LIGHT_SHOWS[style]();
   fx.traverse((o) => { if (o.isPointLight) o.visible = QUALITY[quality].lights; });
+  applyOff();
   strip.visible = style === 'classic';
   lamp.intensity = style === 'dim' ? 1.6 : style === 'classic' ? 4.5 : 3.4;
   fill.intensity = style === 'dim' ? 0.2 : 0.6;
+}
+// ---------- heavy effects the owner can switch off, to find what slows a TV down (look.off) ----------
+// Only for a TV drawing the picture itself; the media server's picture keeps everything.
+const offFx = (k) => !core.render && !!(look.off || {})[k];
+let shineOff = false;
+function applyOff() {
+  const q = QUALITY[quality] || {};
+  fx.visible = !offFx('show');   // the whole light show: tubes, colour wheel, bulbs
+  fx.traverse((o) => {
+    if (o.userData.glow) o.visible = !offFx('glow');
+    if (o.userData.bubble) o.visible = !offFx('bubbles');
+    if (o.isPointLight) o.visible = !!q.lights && !offFx('lights');
+  });
+  const sh = !!q.shadows && !q.game && !offFx('shadows');
+  renderer.shadowMap.enabled = sh;
+  try { lamp.castShadow = sh; } catch (e) { /* not built yet */ }
+  if (offFx('shine') && !shineOff) { shineOff = true; scene.environment = null; gameify(scene); applyLighting(); }
+  else if (!offFx('shine') && shineOff) location.reload();   // realistic materials need a fresh start
 }
 setLights('bubbler');
 quality = (() => { const p = localStorage.getItem('jbQuality'); return p && QUALITY[p] && p !== 'server' ? p : startQuality(); })();
@@ -814,7 +834,7 @@ function slotPose(i) {
 const TT_POSE = { a: Math.PI / 2, L: LT, r: 1 };
 const REST_POSE = { a: 0.95, L: LT, r: 1 };           // up and forward, clear of the carousel and the disc
 const waitPose = (i) => ({ a: 0.95, L: slotPose(i).L, r: 0 });  // over the slot while the carousel turns
-const pulledPose = (i) => { const p = slotPose(i); return { ...p, L: p.L + RD * 1.5 }; };   // v2: the disc lifted clear of the wheel
+const pulledPose = (i) => { const p = slotPose(i); return { ...p, L: p.L + RD * 1.1 }; };   // v2: the disc lifted clear of the wheel
 
 // ---------- animation helpers ----------
 const tweens = new Set();
@@ -960,9 +980,23 @@ const rig = new THREE.Group(); inside.add(rig);
 for (const o of [tray, tt, mech, held, wheel, tt2, v2arm]) rig.add(o);
 const RIG_AT = new THREE.Vector3(mid.x, B.y0, (B.zf + B.zb) / 2);
 function placeRig() {
-  const r = look.rig || {}, sc = r.s || 1;
+  const r = look.rig || {};
+  let sc = r.s || 1, ox = r.x || 0, oy = r.y || 0, oz = r.z || 0;
+  if (V2) {   // CD size: the wheel, turntable and arm grow with the discs, but everything stays inside the box
+    const M = 0.006, ext = { x0: WC.x - WR - RD, x1: WC.x + WR + RD, y1: TOP.y + RD * 2.1 + 0.004, z0: WC.z - RD - 0.01, z1: TT.z + RD + 0.02 };
+    const at = new THREE.Vector3((ext.x0 + ext.x1) / 2, B.y0, (ext.z0 + ext.z1) / 2);
+    const fit = Math.min((B.x1 - B.x0 - 2 * M) / (ext.x1 - ext.x0), (B.y1 - B.y0 - M) / (ext.y1 - B.y0), (B.zf - B.zb - 2 * M) / (ext.z1 - ext.z0));
+    sc = Math.min(sc, fit);
+    const hw = (ext.x1 - ext.x0) / 2 * sc, hd = (ext.z1 - ext.z0) / 2 * sc, h = (ext.y1 - B.y0) * sc;
+    ox = THREE.MathUtils.clamp(at.x + ox, B.x0 + M + hw, B.x1 - M - hw) - at.x;
+    oz = THREE.MathUtils.clamp(at.z + oz, B.zb + M + hd, B.zf - M - hd) - at.z;
+    oy = THREE.MathUtils.clamp(oy, 0, B.y1 - M - h - B.y0);   // never below the floor (the wheel's own half already is)
+    rig.scale.setScalar(sc);
+    rig.position.copy(at).multiplyScalar(1 - sc).add(_tmp.set(ox, oy, oz));
+    return;
+  }
   rig.scale.setScalar(sc);
-  rig.position.copy(RIG_AT).multiplyScalar(1 - sc).add(_tmp.set(r.x || 0, r.y || 0, r.z || 0));
+  rig.position.copy(RIG_AT).multiplyScalar(1 - sc).add(_tmp.set(ox, oy, oz));
 }
 function buildWheel(albums) {
   if (discs) { wheel.remove(discs); discs.geometry.dispose(); discs.material[1].dispose(); }
@@ -1069,10 +1103,11 @@ function applyLook(l) {
   if (!look.follow) camFocusTarget = 0;
   setLights(l.lights);
   applyLighting();
-  setSnow(!!l.snow);
+  setSnow(!!l.snow && !offFx('snow'));
+  applyOff();
   placeRig();
   setQualityPick(l.quality || 'auto');
-  const want = l.changer === 'v2';   // a different changer: start over with it
+  const want = l.changer !== 'v1';   // a different changer: start over with it
   if (want !== V2) { try { localStorage.setItem('jbLayout', want ? 'v2' : 'v1'); } catch (e) { /* private */ } location.reload(); return; }
   placePlates();
 }
@@ -1318,12 +1353,12 @@ function frame(now) {
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
   lastDraw = now;
   watchSpeed(now);
-  if (QUALITY[quality].game && now - gameAt > 2000) { gameAt = now; gameify(scene); }
+  if ((QUALITY[quality].game || shineOff) && now - gameAt > 2000) { gameAt = now; gameify(scene); }
   if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
   runTweens(now);
   const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
-  if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
-  if (fxTick) fxTick(now / 1000, dt);
+  if (spinning && held.visible && !offFx('spin')) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
+  if (fxTick && !offFx('show')) fxTick(now / 1000, dt);
   snowTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
   poseArm();
