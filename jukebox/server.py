@@ -437,7 +437,7 @@ def set_settings(body: dict = Body(...)):
         for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6), ("lift", -0.2, 0.2)):
             if k in lk:
                 out[k] = round(max(lo, min(hi, float(lk[k]))), 3)
-        for k in ("follow", "snow", "body", "portal"):
+        for k in ("follow", "snow", "body", "portal", "vplate"):
             if k in lk:
                 out[k] = bool(lk[k])
         if isinstance(lk.get("off"), dict):   # heavy effects switched off on a TV that draws itself
@@ -527,6 +527,8 @@ def set_settings(body: dict = Body(...)):
         changes["hours"] = {k: h[k] for k in ("enabled", "days", "wake", "sleep") if k in h}
     config.save(changes)
     if "look" in changes:
+        from . import plate
+        plate.maybe_auto(config.load().get("look", {}))
         stream.renderer.sync()
     return _public_settings()
 
@@ -556,6 +558,65 @@ async def stream_wait():
 @app.post("/api/stream/answer", dependencies=[Depends(_render_key)])
 def stream_answer(body: dict = Body(...)):
     return {"ok": stream.hub.answer(str(body.get("id", "")), str(body.get("sdp", "")))}
+
+
+# ---------- recorded carousel videos (plate.py) ----------
+@app.get("/api/plate/job", dependencies=[Depends(_render_key)])
+def plate_job():
+    from . import plate
+    return {"job": plate.job()}
+
+
+@app.post("/api/plate/upload", dependencies=[Depends(_render_key)])
+async def plate_upload(request: Request, job: str, kind: str, length: float, v: float):
+    from . import plate
+    data = await request.body()
+    if len(data) < 1000:
+        raise BrainError("The recording is empty")
+    r = plate.save(job, kind, data, request.headers.get("content-type", "video/webm"), length, v)
+    if r.get("done"):
+        stream.renderer.sync()   # stop the hidden browser again if only the recording needed it
+    return r
+
+
+@app.post("/api/plate/progress", dependencies=[Depends(_render_key)])
+def plate_progress(body: dict = Body(...)):
+    from . import plate
+    plate.progress(str(body.get("job") or ""), str(body.get("text") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/plate/fail", dependencies=[Depends(_render_key)])
+def plate_fail(body: dict = Body(...)):
+    from . import plate
+    plate.fail(str(body.get("job") or ""), str(body.get("why") or "failed"))
+    stream.renderer.sync()
+    return {"ok": True}
+
+
+@app.get("/api/plate")
+def plate_info():
+    from . import plate
+    return plate.info()
+
+
+@app.post("/api/admin/plate/make", dependencies=[Depends(admin)])
+def plate_make():
+    from . import plate
+    j = plate.want()
+    stream.renderer.sync()
+    return {"job": j["id"]}
+
+
+@app.get("/plate/{name}")
+def plate_file(name: str):
+    from . import plate
+    if not re.fullmatch(r"(idle|turn)-\d+\.(mp4|webm)", name):
+        raise HTTPException(404, "No such video")
+    f = plate.folder() / name
+    if not f.exists():
+        raise HTTPException(404, "No such video")
+    return FileResponse(f, media_type="video/mp4" if name.endswith("mp4") else "video/webm", headers={"Cache-Control": "public, max-age=31536000"})
 
 
 _seated = {"id": None}   # the song whose disc the media server's arm has set on the turntable

@@ -126,7 +126,8 @@ class Renderer:
     def sync(self) -> None:
         """Start or stop to match the owner's setting."""
         look = config.load().get("look", {})
-        self.want = bool(look.get("stream"))
+        from . import plate   # a carousel video to record needs the hidden 3D browser too
+        self.want = bool(look.get("stream")) or plate.pending()
         if self.want and self.proc is not None and (bool(look.get("stream_fast", False)) != self.fast
                                                     or look.get("stream_size", "1280x720") != self.size):
             self.angle_i, self.gave_up, self.note = self._saved_angle(), False, ""

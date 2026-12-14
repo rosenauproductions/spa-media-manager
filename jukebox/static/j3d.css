@@ -59,3 +59,6 @@ body.ovcards.portal #gl{visibility:hidden}
 .ov-back{transform:rotateX(180deg)}
 
 body.preview{cursor:default;touch-action:none}#sel-box{position:fixed;z-index:9;display:none;pointer-events:none;border:2px dashed #ffb347;border-radius:6px;box-shadow:0 0 0 2000px rgba(0,0,0,.0)}
+
+/* the recorded carousel under a see-through 3D layer (only the arm, turntable and disc are drawn live) */
+.plate-vid{position:fixed;inset:0;width:100%;height:100%;object-fit:fill;z-index:-1;opacity:0;pointer-events:none;background:#000}.plate-vid.on{opacity:1}body.plated{background:#000}

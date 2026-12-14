@@ -333,14 +333,14 @@ const LIGHT_SHOWS = {
     const lights = addLights([0xff4060, 0x40a0ff]);
     let frameN = 0;
     fxTick = (t, dt) => {
-      hue = (hue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1;
+      hue = plateRec && plateRec.t0 ? plateClock(t, 0.04 * ((look.light && look.light.speed) ?? 1)) : (hue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1;
       if (frameN++ % 2 === 0) paint(hue);
       for (const g of glows) g.material.color.setHSL((g.userData.u * 0.9 + hue) % 1, 0.9, 0.55);
       lights[0].color.setHSL((0.1 + hue) % 1, 0.9, 0.55); lights[1].color.setHSL((0.8 + hue) % 1, 0.9, 0.55);
       for (const b of bubbles) {   // bubbles rise from each bottom toward the top centre
-        const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
+        const d = b.userData; bubbleStep(d, t, dt);
         const p = curve.getPointAt(d.side ? 1 - d.u : d.u);
-        b.position.set(p.x + Math.sin(t * 7 + d.ph) * 0.002, p.y, p.z);
+        b.position.set(p.x + Math.sin(wiggleT(t) * 7 + d.ph) * 0.002, p.y, p.z);
       }
     };
     paint(0);
@@ -1067,9 +1067,9 @@ function buildArch() {
   archTick = (t, dt, hue) => {
     if (n++ % 2 === 0) paint(hue);
     for (const b of bubbles) {   // rising from both ends to the top
-      const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
+      const d = b.userData; bubbleStep(d, t, dt);
       const p = curve.getPointAt(d.side ? 1 - d.u : d.u);
-      b.position.set(p.x + Math.sin(t * 7 + d.ph) * 0.002 * (T.athick || 1), p.y, p.z);
+      b.position.set(p.x + Math.sin(wiggleT(t) * 7 + d.ph) * 0.002 * (T.athick || 1), p.y, p.z);
     }
   };
   paint(0); applyOff();
@@ -1102,11 +1102,13 @@ function layoutWheel() {
   let k = 0;
   for (let i = 0; i < N && k < slots; i++) {
     const th = thetaOf(i);
-    if (th < -0.3 || th > Math.PI + 0.3 || lifted.has(i)) continue;   // under the floor, or out of the wheel
+    if (th < -0.3 || th > Math.PI + 0.3 || (lifted.has(i) && !plateRec)) continue;   // (recording: every slot full)   // under the floor, or out of the wheel
     _p.set(WC.x + Math.cos(th) * WR, WC.y + Math.sin(th) * WR, WC.z);
     _q.copy(_rq.setFromAxisAngle(ZAX, th - Math.PI / 2)).multiply(Q_WHEEL);   // on edge, facing along the wheel
     discs.setMatrixAt(k, _m.compose(_p, _q, _s));
-    cells.setXY(k, i % grid, Math.floor(i / grid));
+    let c = i;
+    if (plateRec) { const j = Math.round((th - Math.PI / 2 + wheelPos) / DTH); c = ((j % plateRec.P) + plateRec.P) % plateRec.P; }   // recording: covers repeat, so the turning loop joins up
+    cells.setXY(k, c % grid, Math.floor(c / grid));
     k++;
   }
   discs.count = k;
@@ -1115,7 +1117,8 @@ function layoutWheel() {
 function turnWheelTo(i) {
   let d = (i * DTH - wheelPos) % wheelLoop; d = ((d % wheelLoop) + wheelLoop * 1.5) % wheelLoop - wheelLoop / 2;
   const from = wheelPos, ms = 500 + Math.min(2800, Math.abs(d) / DTH * 25);
-  return tween(ms, (k) => { wheelPos = from + d * k; layoutWheel(); });
+  plateTurning = true;   // a TV playing the recorded carousel shows the turning clip meanwhile
+  return tween(ms, (k) => { wheelPos = from + d * k; layoutWheel(); }).finally(() => { plateTurning = false; });
 }
 // the disc's path: in the wheel → lifted out → turned to face you and brought forward → on the turntable
 function discAt(k, out, q) {   // k: 0 in the wheel … 1 on the turntable
@@ -1191,7 +1194,8 @@ function applyLook(l) {
 }
 // test: no 3D at all but the arm, the turntable and the one disc it carries (look.off.scene)
 function applyBare() {
-  const on = offFx('scene'), keep = new Set([inside, rig, tt, mech, held]);
+  const on = offFx('scene') || plateVid.ok, keep = new Set([inside, rig, tt, mech, held]);
+  if (plateVid.ok) keep.add(book);   // over the recorded carousel the cards on the cabinet are still drawn live
   for (const o of [...scene.children, ...inside.children, ...rig.children]) {
     if (o.isLight || keep.has(o)) continue;
     if (on) { if (o.userData.bare === undefined) o.userData.bare = o.visible; o.visible = false; }
@@ -1395,6 +1399,7 @@ function showState(st) {
   const d = st.display || {};
   cardsOn = d.cards !== false; book.visible = cardsOn && !overlayCards(); showOverlayCards();
   applyLook(editLook || st.look);
+  plateCheck();
   if (!core.render && !core.preview && st.look) { try { localStorage.setItem('jbLook', JSON.stringify(st.look)); } catch (e) { /* full */ } }
   if (!lookArrived) { lookArrived = true; if (window.J3D_OK) $('loading').classList.add('hidden'); }
   if (!core.render && !core.preview) {
@@ -1439,7 +1444,7 @@ async function seatedThere(sid) {
 }
 function frame(now) {
   requestAnimationFrame(frame);
-  if (document.hidden) return;
+  if (document.hidden || (plateRec && plateRec.offline)) return;   // recording the carousel frame by frame instead
   if (streamShown) {   // the media server draws; this TV keeps time and, around its window, draws the cards itself
     runTweens(now);
     if (now - lastDraw > 1000) { lastDraw = now; watchSpeed(now); pollBackdrop(); }
@@ -1459,20 +1464,30 @@ function frame(now) {
   watchSpeed(now);
   if ((QUALITY[quality].game || shineOff) && now - gameAt > 2000) { gameAt = now; gameify(scene); }
   if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
-  runTweens(now);
   const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
+  step(now, dt);
+  if (core.render) { copyOut(); serverLevel(now); }
+}
+function step(now, dt, draw) {   // move everything on by dt seconds and draw (draw: the recording's own picture)
+  runTweens(now);
   if (spinning && held.visible && !offFx('spin')) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
   if (fxTick && !offFx('show')) fxTick(now / 1000, dt);
-  if (archTick && !offFx('show')) { archHue = (archHue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1; archTick(now / 1000, dt, archHue); }
+  if (archTick && !offFx('show')) { archHue = plateRec && plateRec.t0 ? plateClock(now / 1000, 0.04 * ((look.light && look.light.speed) ?? 1)) : (archHue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1; archTick(now / 1000, dt, archHue); }
   snowTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
   poseArm();
   if (carrying) heldFollow();
   placeCamera(now, dt);
   placeCards();
-  if (core.render) { blackCards(portalOn() || overlayCards()); book.visible = cardsOn; serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
-  if (hq && LEVELS[hqLevel].bloom) hq.render(); else renderer.render(scene, camera);   // without glow, straight to the screen (cheaper)
-  if (core.render) { copyOut(); serverLevel(now); }
+  if (core.render) { blackCards(portalOn() || overlayCards() || !!plateRec); book.visible = cardsOn && !plateRec; serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
+  if (!core.render) plateTick();
+  const armSeen = plateRec ? [tt.visible, mech.visible, held.visible] : null;
+  if (plateRec) {   // recording the carousel: no arm, turntable or carried disc (the TV draws those)
+    tt.visible = mech.visible = held.visible = false;
+    if (plateRec.t0) { wheelPos = plateRec.kind === 'turn' ? ((now / 1000 - plateRec.t0) * plateRec.v * DTH) % (plateRec.P * DTH) : 0; layoutWheel(); }
+  }
+  if (draw) draw(); else if (hq && LEVELS[hqLevel].bloom) hq.render(); else renderer.render(scene, camera);   // without glow, straight to the screen (cheaper)
+  if (armSeen) [tt.visible, mech.visible, held.visible] = armSeen;
 }
 
 // ---------- 3D drawn on the media server, sent here as video (jukebox/stream.py) ----------
@@ -1643,6 +1658,7 @@ function setLevel(n) {
   resize();
 }
 function serverLevel(now) {
+  if (plateRec) return;   // recording: keep the best picture
   if (now - hqSince > 10000 && fpsWatch.fps && fpsWatch.fps < 26 && hqLevel < LEVELS.length - 1) setLevel(hqLevel + 1);
   if (now - hqSince > 60000 && hqLevel && fpsWatch.fps >= 30 && now - lastStepUp > 300000) { lastStepUp = now; setLevel(hqLevel - 1); }  // try better again now and then
 }
@@ -1650,7 +1666,7 @@ let lastStepUp = 0;
 
 // ---------- only the window travels as video; the cabinet front is a still picture with a hole for it ----------
 const PAD = { x: 0.01, top: 0.03, bottom: 0.012 };   // the lit arches around the glass belong to the window
-function portalOn() { return !look.follow && !look.sway && look.portal !== false; }   // a still camera, or it can't line up
+function portalOn() { return !look.follow && !look.sway && look.portal !== false && !plateRec; }   // a still camera, or it can't line up
 const _pv = new THREE.Vector3();
 function fullView(fn) {   // project with the whole screen's camera, even while the TV draws only the card strip
   const v = camera.view && camera.view.enabled ? { ...camera.view } : null;
@@ -1853,6 +1869,220 @@ function showOverlayCards() {
   ovEl.style.transform = `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1}) perspective(${o.depth || 900}px) rotateX(${o.tilt ?? 25}deg) rotateY(${o.turn || 0}deg)`;
 }
 
+// ---------- the recorded carousel (plate.py) ----------
+// The media server records the jukebox without the arm, turntable and carried disc: once with the wheel still,
+// once turning. Both loop seamlessly and last the same, so the TV plays them in step and shows the turning one
+// while its own (unseen) wheel turns. The TV then draws only the arm, the turntable and the disc in 3D.
+let plateRec = null, plateTurning = false;
+const plateVid = { idle: null, turn: null, v: '', on: 'idle', ok: false, at: 0, info: null, dps: 6 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function plateClock(t, perSec) {   // whole turns per loop: see recordPlates
+  const n = Math.max(1, Math.round(perSec * plateRec.L));
+  return (((t - plateRec.t0) * n / plateRec.L) % 1 + 1) % 1;
+}
+function bubbleStep(d, t, dt) {
+  if (plateRec && plateRec.t0) {   // recording: each bubble rises a whole number of times per loop
+    if (d.u0 === undefined) d.u0 = d.u;
+    const q = Math.max(1, Math.round(d.sp * plateRec.L / 0.5)) * 0.5 / plateRec.L;
+    d.u = (d.u0 + q * (t - plateRec.t0)) % 0.5; return;
+  }
+  if (d.u0 !== undefined) delete d.u0;
+  d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
+}
+function wiggleT(t) {   // the bubbles' side-to-side wobble, a whole number of times per loop while recording
+  if (!(plateRec && plateRec.t0)) return t;
+  const n = Math.max(1, Math.round(7 * plateRec.L / (2 * Math.PI)));
+  return (t - plateRec.t0) * n * 2 * Math.PI / (7 * plateRec.L);
+}
+async function plateWatch() {   // media server: wait for "record the carousel"
+  for (;;) {
+    await sleep(4000);
+    if (plateRec) continue;
+    try { const r = await core.api('/api/plate/job'); if (r.job) await recordPlates(r.job); } catch (e) { /* next time */ }
+  }
+}
+// The recording isn't live, so it gets the best picture this machine can make, however long each frame takes:
+// 2x supersampling, 4096 shadows, soft contact shadows (ambient occlusion), a finer glow, and motion blur on the
+// turning wheel. Frames are made one at a time on an exact 30-a-second clock and packed straight into an mp4,
+// so nothing is dropped and the end joins the start exactly.
+let studio = null;
+async function studioPicture() {
+  if (studio) return studio;
+  const [{ EffectComposer }, { RenderPass }, { GTAOPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+    import('three/addons/postprocessing/EffectComposer.js'), import('three/addons/postprocessing/RenderPass.js'),
+    import('three/addons/postprocessing/GTAOPass.js'), import('three/addons/postprocessing/UnrealBloomPass.js'),
+    import('three/addons/postprocessing/OutputPass.js')]);
+  const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  const ao = new GTAOPass(scene, camera, 16, 16);
+  ao.updateGtaoMaterial({ radius: 0.035, distanceExponent: 1.5, thickness: 0.02, scale: 1, samples: 16, distanceFallOff: 1 });
+  ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+  ao.blendIntensity = 0.85;
+  composer.addPass(ao);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.35, 1.0);   // the same glow as the live picture Chris liked
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  studio = { composer, ao, bloom };
+  return studio;
+}
+function studioSize(on) {   // the recording draws at twice the video size; afterwards back to the live picture
+  if (on) {
+    const [w, h] = outputSize();
+    renderer.setPixelRatio(2); renderer.setSize(w, h, false);
+    studio.composer.setPixelRatio(2); studio.composer.setSize(w, h);
+    if (lamp.shadow.mapSize.x !== 4096) { lamp.shadow.mapSize.set(4096, 4096); if (lamp.shadow.map) { lamp.shadow.map.dispose(); lamp.shadow.map = null; } }
+  } else setLevel(hqLevel);
+}
+async function encoderFor(w, h) {   // H.264 if this browser can make it (every TV plays it), else VP9
+  const bitrate = Math.round(Math.min(20e6, Math.max(6e6, w * h * 30 * 0.2)));
+  for (const [codec, mux] of [['avc1.640028', 'avc'], ['avc1.4d0028', 'avc'], ['vp09.00.40.08', 'vp9']]) {
+    const cfg = { codec, width: w, height: h, bitrate, framerate: 30, latencyMode: 'quality' };
+    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch (e) { /* next */ }
+  }
+  return null;
+}
+async function recordOffline(job, kind, L, P, v, frames) {
+  const { Muxer, ArrayBufferTarget } = await import('/static/vendor/mp4-muxer.mjs');
+  await studioPicture();
+  const [ow, oh] = outputSize(), W = ow & ~1, H = oh & ~1;   // the whole picture (the TV lays it under its own); even sizes
+  const base = performance.now();
+  plateRec = { kind, L, P, v, t0: base / 1000 + 1, offline: true };
+  serverView();   // no window-only drawing while recording
+  const enc = await encoderFor(W, H);
+  if (!enc) { plateRec = null; serverView(); return false; }
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({ target, video: { codec: enc.mux, width: W, height: H, frameRate: 30 }, fastStart: 'in-memory' });
+  let err = null;
+  const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { err = e; } });
+  encoder.configure(enc.cfg);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { alpha: false }); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  const blur = kind === 'turn' ? 6 : 1, shutter = 0.5;   // motion blur: 6 looks across half of each frame's time
+  studioSize(true);
+  try {
+    for (let i = 0; i < frames; i++) {
+      for (let k = 0; k < blur; k++) {
+        const t = (plateRec.t0 + (i + (blur > 1 ? k / blur * shutter : 0)) / 30) * 1000;
+        step(t, 1 / 30 / blur, () => studio.composer.render());
+        g.globalAlpha = 1 / (k + 1);   // running average of the looks
+        g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, W, H);
+      }
+      g.globalAlpha = 1;
+      const vf = new VideoFrame(c, { timestamp: Math.round(i * 1e6 / 30), duration: Math.round(1e6 / 30) });
+      encoder.encode(vf, { keyFrame: i % 30 === 0 });   // a fresh start every second, so the TV can jump around in it
+      vf.close();
+      if (err) throw err;
+      while (encoder.encodeQueueSize > 3) await sleep(5);
+      if (i % 5 === 4) await sleep(0);   // let the page breathe
+      if (i % 30 === 29) core.post('/api/plate/progress', { job: job.id, text: `${kind === 'turn' ? 'turning' : 'still'} wheel ${Math.round(100 * (i + 1) / frames)}%` }).catch(() => {});
+    }
+    await encoder.flush(); encoder.close(); muxer.finalize();
+  } finally { studioSize(false); }
+  const blob = new Blob([target.buffer], { type: 'video/mp4' });
+  const q = new URLSearchParams({ job: job.id, kind, length: L, v });
+  const res = await fetch('/api/plate/upload?' + q, { method: 'POST', headers: { 'X-Screen-Token': RENDER_KEY, 'Content-Type': blob.type }, body: blob });
+  if (!res.ok) throw new Error('saving the ' + kind + ' video: ' + res.status);
+  return true;
+}
+async function recordLive(job, kind, L, P, v) {   // older browsers: film the live picture in real time
+  const mime = ['video/mp4;codecs=avc1.42E01F', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm']
+    .find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!mime) throw new Error('this browser can\'t record video');
+  plateRec = { kind, L, P, v, t0: 0 };
+  setLevel(0);
+  await sleep(1500);   // the whole picture (not just the window) settles first
+  const st = out.c.captureStream(30);
+  const rec = new MediaRecorder(st, { mimeType: mime, videoBitsPerSecond: 12e6 });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  const stopped = new Promise((r) => { rec.onstop = r; });
+  plateRec.t0 = performance.now() / 1000; rec.start(500);
+  await sleep(L * 1000);
+  rec.stop(); await stopped; st.getTracks().forEach((t) => t.stop());
+  const blob = new Blob(chunks, { type: mime.split(';')[0] });
+  const q = new URLSearchParams({ job: job.id, kind, length: L, v });
+  const r = await fetch('/api/plate/upload?' + q, { method: 'POST', headers: { 'X-Screen-Token': RENDER_KEY, 'Content-Type': blob.type }, body: blob });
+  if (!r.ok) throw new Error('saving the ' + kind + ' video: ' + r.status);
+}
+async function studioStill(kind = 'turn', studioOn = true) {   // one recording frame as a picture (for checking the look)
+  if (plateRec) throw new Error('recording');
+  const spd = (look.light && look.light.speed) ?? 1, L = Math.round((spd > 0.02 ? 25 / spd : 12) * 30) / 30, P = 50;
+  if (studioOn) await studioPicture();
+  plateRec = { kind, L, P, v: Math.max(1, Math.round(5 * L / P)) * P / L, t0: performance.now() / 1000 + 1, offline: true };
+  serverView(); if (studioOn) studioSize(true);
+  const blur = kind === 'turn' && studioOn ? 6 : 1, [w, h] = outputSize();
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
+  for (let k = 0; k < blur; k++) {
+    step((plateRec.t0 + 0.37 + (blur > 1 ? k / blur * 0.5 : 0) / 30) * 1000, 1 / 30 / blur, studioOn ? () => studio.composer.render() : null);
+    g.globalAlpha = 1 / (k + 1); g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, w, h);
+  }
+  if (studioOn) studioSize(false);
+  plateRec = null; layoutWheel();
+  return c.toDataURL('image/jpeg', 0.9);
+}
+async function recordPlates(job) {
+  const spd = (look.light && look.light.speed) ?? 1;
+  const frames = Math.round((spd > 0.02 ? 25 / spd : 12) * 30), L = frames / 30;   // about one turn of the colour wheel
+  const P = 50, v = Math.max(1, Math.round(5 * L / P)) * P / L;   // discs a second: whole runs of the 50 covers per loop
+  const savedPos = wheelPos;
+  try {
+    if (!V2) throw new Error('the recorded carousel needs the version 2 wheel');
+    const offline = window.VideoEncoder && window.VideoFrame;
+    for (const kind of ['idle', 'turn']) {
+      if (!(offline && await recordOffline(job, kind, L, P, v, frames))) await recordLive(job, kind, L, P, v);
+      plateRec = null;
+    }
+  } catch (e) {
+    lastError = 'carousel video: ' + (e.message || e);
+    core.post('/api/plate/fail', { job: job.id, why: String(e.message || e) }).catch(() => {});
+  } finally {
+    plateRec = null; wheelPos = savedPos; layoutWheel(); lastFrame = 0;
+  }
+}
+// TV side
+function plateWanted() { return V2 && !!look.vplate && !core.render && !streamShown; }
+function plateVideo(cls) {
+  const v = document.createElement('video');
+  v.className = 'plate-vid ' + cls; v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true; v.preload = 'auto';
+  document.body.insertBefore(v, document.body.firstChild); return v;
+}
+function plateOff() {
+  for (const k of ['idle', 'turn']) if (plateVid[k]) { plateVid[k].remove(); plateVid[k] = null; }
+  plateVid.ok = false; plateVid.v = ''; document.body.classList.remove('plated'); applyBare();
+}
+async function plateCheck() {
+  if (!plateWanted()) { if (plateVid.idle) plateOff(); return; }
+  const now = performance.now();
+  if (now - plateVid.at < 10000 && plateVid.idle) return;
+  plateVid.at = now;
+  let r; try { r = await core.api('/api/plate'); } catch (e) { return; }
+  plateVid.info = r;
+  if (!r.files || !r.files.idle || !r.files.turn || r.v === plateVid.v) return;
+  plateOff();
+  plateVid.v = r.v; plateVid.dps = r.discs_per_s || 6;
+  plateVid.idle = plateVideo('idle'); plateVid.turn = plateVideo('turn');
+  plateVid.idle.onplaying = () => {
+    if (plateVid.ok) return;
+    plateVid.ok = true; plateVid.on = 'idle'; plateVid.idle.classList.add('on');
+    document.body.classList.add('plated'); applyBare();
+  };
+  plateVid.idle.onerror = () => { streamNote = 'the carousel video won\'t play on this TV'; plateOff(); plateVid.v = r.v; };
+  plateVid.idle.src = r.files.idle; plateVid.turn.src = r.files.turn;
+  plateVid.idle.play().catch(() => {}); plateVid.turn.play().catch(() => {});
+}
+function plateTick() {
+  if (!plateVid.ok) return;
+  const a = plateVid.idle, b = plateVid.turn;
+  if (Math.abs(b.currentTime - a.currentTime) > 0.12 && Math.abs(b.currentTime - a.currentTime) < (a.duration || 99) - 0.3) b.currentTime = a.currentTime;   // keep them in step
+  const want = plateTurning ? 'turn' : 'idle';
+  if (want === plateVid.on) return;
+  const f = ((b.currentTime * plateVid.dps) % 1 + 1) % 1;   // switch when the turning discs line up with the still ones
+  if (f > 0.12 && f < 0.88) return;
+  plateVid.on = want;
+  a.classList.toggle('on', want === 'idle'); b.classList.toggle('on', want === 'turn');
+}
+
 // ---------- preview inside the owner's editor (/tv?preview=1 in /editor) ----------
 // Tap an item to pick it (the editor then shows only its settings), drag to move it, pinch or
 // scroll to size it. The editor sends the look it's editing; it wins over the saved one here.
@@ -1983,7 +2213,7 @@ if (core.preview) {
 }
 
 // ---------- go ----------
-window.J3D = { scene, v2arm, wheel, tt2, inside, get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
+window.J3D = { scene, v2arm, wheel, tt2, inside, studioStill, get studio() { return studio; }, get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
 $('credit').textContent = cab.credit;
 (async function () {
   try { cabinet = await loadCabinet(); cabinet.visible = showCabinet(); } catch (e) { location.replace('/tv?look=classic'); return; }
@@ -1991,7 +2221,7 @@ $('credit').textContent = cab.credit;
   if (LOOK_SAVED && !editLook) applyLook(LOOK_SAVED);   // bezel, title, places as last time, before the brain answers
   if (lookArrived) $('loading').classList.add('hidden');   // else when the brain's look comes (showState)
   setTimeout(() => $('loading').classList.add('hidden'), 10000);
-  if (core.render) { document.body.classList.add('render'); setQualityPick('server'); await setupServerPicture(); serveStream(); serverDiag(); }
+  if (core.render) { document.body.classList.add('render'); setQualityPick('server'); await setupServerPicture(); serveStream(); serverDiag(); plateWatch(); }
   requestAnimationFrame(frame);
   core.start({
     onReady() {

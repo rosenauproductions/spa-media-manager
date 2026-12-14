@@ -35,6 +35,7 @@
       C('title.on', 'Show the title', false), T('title.text', 'Text (blank = the jukebox name)', ''), K('title.color', 'Colour', '#f3e2b8'),
       R('title.size', 'Size', 2, 20, 0.25, 6), R('title.x', 'Left / right', -50, 50, 0.25, 0), R('title.y', 'Up / down', -20, 100, 0.25, 0)] },
     changer: { name: 'Disc changer', note: 'Drag it to move it; pinch or scroll for CD size. It stays inside the cabinet.', fields: [
+      C('vplate', 'Recorded carousel (best picture, smooth on any TV)', false), { type: 'plate' },
       R('rig.s', 'CD size', 0.4, 1.6, 0.01, 1, pct), R('rig.w', 'Wheel size', 0.6, 1.2, 0.01, 1, pct), R('rig.back', 'Push the wheel back from the turntable', 0, 0.15, 0.002, 0, mm),
       R('rig.sink', 'Sink the wheel under the floor', 0, 0.12, 0.002, 0, mm), R('rig.x', 'Left / right', -0.3, 0.3, 0.005, 0, mm), R('rig.y', 'Up / down', -0.3, 0.3, 0.005, 0, mm), R('rig.z', 'Forward / back', -0.3, 0.3, 0.005, 0, mm)] },
     arch: { name: 'Arch tube', note: 'A round bubble tube over the wheel. With it on, the square tube is gone.', fields: [
@@ -87,6 +88,7 @@
     if (pvReady) $('pv').contentWindow.postMessage({ type: 'select', item: sel }, location.origin);
   }
   function field(f) {
+    if (f.type === 'plate') return platePanel();
     const cur = get(f.k), v = cur === undefined ? f.d : cur;
     if (f.type === 'check') {
       const l = document.createElement('label'); l.className = 'chk';
@@ -116,8 +118,30 @@
     }
     l.appendChild(i); return l;
   }
+  // the recorded carousel: the media server films the wheel once in top quality; the TV plays that film and
+  // draws only the arm, turntable and disc live
+  function platePanel() {
+    const box = document.createElement('div'); box.className = 'platebox';
+    const msg = document.createElement('p'); msg.className = 'small dim';
+    const go = document.createElement('button'); go.className = 'ghost'; go.textContent = 'Record it again';
+    go.onclick = async () => { try { await api('/api/admin/plate/make', { method: 'POST', body: '{}' }); toast('Recording started on the media server'); poll(); } catch (e) { toast(e.message); } };
+    box.append(msg, go);
+    async function poll() {
+      if (!box.isConnected) return;
+      let i; try { i = await api('/api/plate'); } catch (e) { return; }
+      const when = i.at ? new Date(i.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+      msg.textContent = i.making ? 'Recording on the media server' + (i.progress ? ': ' + i.progress : '…') + ' It takes a few minutes; the TV keeps the old one until then.'
+        : i.error && !i.files.idle ? 'Recording failed: ' + i.error
+        : i.files.idle ? `Recorded ${when}${i.stale ? '. The look has changed since; it records again by itself while this is on.' : '.'}` + (i.error ? ' Last try failed: ' + i.error : '')
+        : 'Not recorded yet. Switch it on (or tap Record) and the media server makes it; the media server drawing must be able to start.';
+      go.disabled = !!i.making;
+      if (i.making) setTimeout(poll, 3000);
+    }
+    poll();
+    return box;
+  }
   $('p-reset').onclick = () => {
-    for (const f of ITEMS[sel].fields) set(f.k, f.d);
+    for (const f of ITEMS[sel].fields) if (f.k) set(f.k, f.d);
     changed(); showItem(sel);
   };
 

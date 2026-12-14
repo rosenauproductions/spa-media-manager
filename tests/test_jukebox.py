@@ -495,3 +495,25 @@ def test_playlist_rebuilt_when_jellyfin_refuses(b):
     c.post("/api/admin/login", json={"pin": "4321"})
     r = c.post("/api/admin/playlists/p1/edit", json={"op": "dedupe"}).json()
     assert r["id"] == "p2" and [s for _, s in jf.pl] == ["s00", "s01", "s11"]
+
+
+def test_recorded_carousel_flow(b):
+    from jukebox import stream
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    c.post("/api/admin/login", json={"pin": "4321"})
+    job = c.post("/api/admin/plate/make").json()["job"]
+    assert c.get("/api/plate/job").status_code == 401   # only the media server's 3D browser
+    h = {"X-Screen-Token": stream.KEY}
+    assert c.get("/api/plate/job", headers=h).json()["job"]["id"] == job
+    c.post("/api/plate/progress", json={"job": job, "text": "still wheel 40%"}, headers=h)
+    assert c.get("/api/plate").json()["progress"] == "still wheel 40%"
+    vid = b"\0" * 4000
+    for kind in ("idle", "turn"):
+        r = c.post(f"/api/plate/upload?job={job}&kind={kind}&length=25&v=8", content=vid, headers={**h, "Content-Type": "video/mp4"})
+        assert r.status_code == 200
+    info = c.get("/api/plate").json()
+    assert not info["making"] and info["files"]["idle"].endswith(".mp4") and info["discs_per_s"] == 8
+    assert c.get(info["files"]["turn"]).content == vid
+    assert c.get("/plate/../config.json").status_code == 404
+    c.post("/api/admin/settings", json={"look": {"tilt": 11, "vplate": True}})
+    assert c.get("/api/plate").json()["stale"]

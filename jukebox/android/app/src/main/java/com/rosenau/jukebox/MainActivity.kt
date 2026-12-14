@@ -18,6 +18,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
     private var onSetup = false
     private var retries = 0
     private val local by lazy { LocalMusic(this) }
+    private val plates by lazy { PlateCache(this) }
 
     private fun musicPermission(): String =
         if (Build.VERSION.SDK_INT >= 33) "android.permission.READ_MEDIA_AUDIO" else "android.permission.READ_EXTERNAL_STORAGE"
@@ -77,6 +79,10 @@ class MainActivity : Activity() {
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
             }
+
+            // The recorded carousel videos are kept on the TV: fetched from the brain once, played from here after
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                plates.serve(request)
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (!onSetup) retries = 0
