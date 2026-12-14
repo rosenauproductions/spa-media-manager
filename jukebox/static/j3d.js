@@ -1250,7 +1250,7 @@ function serverDiag() {
 
 // ---------- the media server's picture: drawn bigger and shrunk (smooth edges), sharper textures and shadows,
 // a soft glow on the lights. If it can't keep 30 frames a second it steps down a level by itself.
-const LEVELS = [{ ss: 1.5, bloom: true, shadow: 2048, name: 'extra sharp, glow' }, { ss: 1.25, bloom: true, shadow: 2048, name: 'sharp, glow' },
+const LEVELS = [{ ss: 2, bloom: true, shadow: 4096, name: 'ultra: 4x supersampled, glow' }, { ss: 1.5, bloom: true, shadow: 2048, name: 'extra sharp, glow' }, { ss: 1.25, bloom: true, shadow: 2048, name: 'sharp, glow' },
   { ss: 1.25, bloom: false, shadow: 1024, name: 'sharp' }, { ss: 1, bloom: false, shadow: 1024, name: 'plain' }];
 let hqLevel = 0, hqSince = 0;
 async function setupServerPicture() {
