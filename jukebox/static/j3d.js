@@ -1697,7 +1697,7 @@ $('credit').textContent = cab.credit;
     onKey,
     onTick(pos, dur) {
       $('pos').textContent = core.fmt(pos); $('dur').textContent = core.fmt(dur);
-      $('fill').style.width = dur ? Math.min(100, 100 * pos / dur) + '%' : '0';
+      $('fill').style.transform = `scaleX(${dur ? Math.min(1, pos / dur) : 0})`;   // slid by the graphics chip, no repaint
     },
   });
 })();
