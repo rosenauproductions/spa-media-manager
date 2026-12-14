@@ -96,11 +96,12 @@ function watchSpeed(now) {   // frames per second, and "auto" steps down when it
   fpsWatch.fps = Math.round(fpsWatch.frames * 1000 / (now - fpsWatch.t0));
   fpsWatch.frames = 0; fpsWatch.t0 = now;
   const cap = QUALITY[quality].fps;
-  if (qualityPick === 'auto' && now - fpsWatch.since > 6000 && fpsWatch.fps < cap * 0.6) {
+  if (qualityPick === 'auto' && !streamShown && now - fpsWatch.since > 6000 && fpsWatch.fps < cap * 0.6) {
     const down = { high: 'medium', medium: 'low', low: 'still' }[quality];
     if (down) { quality = down; fpsWatch.since = now; applyQuality(); }
   }
-  core.diag = { fps: fpsWatch.fps, quality, pick: qualityPick, gpu: gpuName(), size: `${renderer.domElement.width}x${renderer.domElement.height}` };
+  core.diag = { fps: fpsWatch.fps, quality, pick: qualityPick, gpu: gpuName(), size: `${renderer.domElement.width}x${renderer.domElement.height}`,
+    stream: streamWanted ? streamNote : '' };
 }
 let gpu = null;
 function gpuName() {
@@ -1007,7 +1008,7 @@ let lastDraw = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
-  if (streamShown) { runTweens(now); return; }   // the media server draws; this TV only keeps time
+  if (streamShown) { runTweens(now); if (now - lastDraw > 1000) { lastDraw = now; watchSpeed(now); } return; }   // the media server draws; this TV only keeps time
   const q = QUALITY[quality], busy = tweens.size > 0 || flipping || Math.abs(camFocusTarget - camFocus) > 0.002;
   const cap = q.idle && !busy ? q.idle : q.fps;
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
@@ -1027,7 +1028,7 @@ function frame(now) {
 }
 
 // ---------- 3D drawn on the media server, sent here as video (jukebox/stream.py) ----------
-let streamShown = false, streamWanted = false, streamPc = null, streamTry = null, streamFails = 0;
+let streamShown = false, streamWanted = false, streamPc = null, streamTry = null, streamFails = 0, streamNote = '';
 const video = document.createElement('video');
 video.id = 'stream'; video.muted = true; video.playsInline = true; video.autoplay = true;
 document.body.insertBefore(video, canvas.nextSibling);
@@ -1040,6 +1041,7 @@ function iceDone(pc) {   // the home network needs no outside servers: wait for 
 }
 function showStream(on) {
   streamShown = on;
+  if (on) streamNote = 'showing the media server\'s video';
   document.body.classList.toggle('streaming', on);
   if (!on) lastDraw = 0;
 }
@@ -1054,7 +1056,9 @@ function dropStream() {
 }
 async function connectStream() {
   clearTimeout(streamTry);
-  if (!streamWanted || !window.RTCPeerConnection) return;
+  if (!streamWanted) return;
+  if (!window.RTCPeerConnection) { streamNote = 'this TV\'s app can\'t receive video calls (no WebRTC)'; return; }
+  streamNote = 'connecting…';
   dropStream();
   const pc = streamPc = new RTCPeerConnection({ iceServers: [] });
   const tr = pc.addTransceiver('video', { direction: 'recvonly' });
@@ -1066,7 +1070,7 @@ async function connectStream() {
   video.onplaying = () => { if (streamPc === pc) { streamFails = 0; showStream(true); } };
   pc.onconnectionstatechange = () => {
     if (streamPc !== pc) return;
-    if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) retryStream();
+    if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) { streamNote = 'video connection ' + pc.connectionState; retryStream(); }
   };
   try {
     await pc.setLocalDescription(await pc.createOffer());
@@ -1074,8 +1078,10 @@ async function connectStream() {
     const r = await core.post('/api/stream/offer', { sdp: pc.localDescription.sdp });
     if (streamPc !== pc) return;
     await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
-    streamTry = setTimeout(() => { if (!streamShown && streamPc === pc) retryStream(); }, 12000);
-  } catch (e) { if (streamPc === pc) retryStream(); }
+    streamTry = setTimeout(() => {
+      if (!streamShown && streamPc === pc) { streamNote = 'no picture arrived (network: ' + pc.iceConnectionState + ')'; retryStream(); }
+    }, 12000);
+  } catch (e) { streamNote = 'failed: ' + e.message; if (streamPc === pc) retryStream(); }
 }
 function retryStream() {   // draw here meanwhile, and try again
   dropStream(); streamFails++;

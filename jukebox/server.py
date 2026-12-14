@@ -433,7 +433,7 @@ def set_settings(body: dict = Body(...)):
         changes["look"] = out
     if "cards" in body:
         changes["cards"] = bool(body["cards"])
-    if body.get("filler") in ("shuffle", "favorites"):
+    if body.get("filler") in ("shuffle", "favorites", "cards"):
         changes["filler"] = body["filler"]
     if "no_repeat_minutes" in body:
         changes["no_repeat_minutes"] = max(0, min(1440, int(body["no_repeat_minutes"])))
@@ -561,7 +561,7 @@ def screen_next(token: str = Depends(screen)):
 def screen_progress(body: dict = Body(...), token: str = Depends(screen)):
     d = body.get("diag")
     if isinstance(d, dict):   # how fast the TV draws: shown to the owner under TVs
-        B().diag[token] = {k: d[k] for k in ("fps", "quality", "pick", "gpu", "size") if k in d and isinstance(d[k], (int, float, str))}
+        B().diag[token] = {k: d[k] for k in ("fps", "quality", "pick", "gpu", "size", "stream") if k in d and isinstance(d[k], (int, float, str))}
     return B().progress(str(body.get("id", "")), float(body.get("position", 0)), str(body.get("state", "play")))
 
 

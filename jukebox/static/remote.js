@@ -228,7 +228,7 @@
     if (!s.screens.length) tvs.textContent = 'No TVs yet. The first TV pairs by itself.';
     s.screens.forEach((x) => {
       const d = x.diag, line = el('div', '', x.name);
-      if (d) line.appendChild(el('span', 'dim', ` · ${d.fps} frames/s · ${d.quality} quality${d.pick === 'auto' ? ' (auto)' : ''} · ${d.size}${d.gpu ? ' · ' + d.gpu : ''}`));
+      if (d) line.appendChild(el('span', 'dim', ` · ${d.fps} frames/s · ${d.quality} quality${d.pick === 'auto' ? ' (auto)' : ''} · ${d.size}${d.gpu ? ' · ' + d.gpu : ''}${d.stream ? ' · 3D from media server: ' + d.stream : ''}`));
       tvs.appendChild(line);
     });
     const se = st.session; $('sess-state').textContent = se.active ? `Running: ${Math.ceil(se.left / 60)} min left (${se.phase})` : 'No session running';

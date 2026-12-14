@@ -323,6 +323,10 @@ class Brain:
         if s["filler"] == "favorites" and self.favorites():
             pool = [f for f in self.favorites() if f["id"] not in recent] or self.favorites()
             return random.choice(pool), "favorites"
+        if s["filler"] == "cards":   # a random song from the cards on show (the chosen playlist or genre)
+            got = self._from_cards(recent)
+            if got:
+                return got, "cards"
         try:
             cands = self.source().random_songs(40)
         except sources.SourceError:
@@ -340,6 +344,30 @@ class Brain:
             return backup, "shuffle"
         pool = [c for c in cands if self.rating(c["id"]) != "never"]
         return (pool[0], "shuffle") if pool else (None, "")
+
+    def _from_cards(self, recent: set) -> dict | None:
+        cid = self.st["display"].get("category", "all")
+        if cid == "all":
+            return None   # every song: the normal shuffle does that
+        ok = lambda c: c and self.rating(c["id"]) != "never" and c["id"] not in recent
+        try:
+            get = getattr(self.source(), "category_page", None)
+            if get is not None and cid != "favorites" and cid not in self._cat_cache:
+                first = get(cid, 0, 1)
+                total = first[1] if first else 0
+                for _ in range(6):   # a few random positions in a big genre or playlist
+                    if not total:
+                        break
+                    page = get(cid, random.randrange(total), 1)
+                    if page and page[0] and ok(brief(page[0][0])):
+                        return brief(page[0][0])
+                if first is not None:
+                    return None
+            songs = self.category_songs(cid)
+        except sources.SourceError:
+            return None
+        pool = [c for c in songs if ok(c)] or [c for c in songs if self.rating(c["id"]) != "never"]
+        return random.choice(pool) if pool else None
 
     def next_song(self, screen: str = "", now: float | None = None) -> dict | None:
         """Called by the TV when it needs something to play."""

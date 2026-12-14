@@ -348,3 +348,13 @@ def test_stream_hub_pairs_offer_and_answer():
         assert await tv == "answer-sdp"
         assert await hub.wait(timeout=0.1) == []
     asyncio.run(go())
+
+
+def test_filler_plays_from_the_cards_on_show(b, monkeypatch):
+    config.save({"filler": "cards"})
+    b.st["display"]["category"] = "playlist:xmas"
+    xmas = [{"id": "s20", "title": "Song 20", "artist": "X", "album": "Album 2", "album_id": "al2"},
+            {"id": "s21", "title": "Song 21", "artist": "X", "album": "Album 2", "album_id": "al2"}]
+    monkeypatch.setattr(b, "category_songs", lambda cid, now=None: xmas if cid == "playlist:xmas" else [])
+    got = {b._filler(0)[0]["id"] for _ in range(20)}
+    assert got <= {"s20", "s21"} and b._filler(0)[1] == "cards"

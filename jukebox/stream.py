@@ -103,10 +103,14 @@ class Renderer:
         while self.want:
             with self.lock:
                 alive = self.proc and self.proc.poll() is None
+            # Edge's first process can hand off to others and exit; it's still drawing if it reports in
+            alive = alive or (self.proc is not None and time.time() - self.diag_at < 15)
+            if not alive and self.proc is not None and time.time() - self.started < 20:
+                alive = True   # give a fresh start time to load the 3D before judging it
             if not alive:
                 if self.proc is not None:
                     fails += 1
-                    self.error = f"The 3D browser stopped (code {self.proc.returncode}): {self._log_tail()}"
+                    self.error = f"The 3D browser stopped (code {self.proc.poll()}) without drawing: {self._log_tail()}"
                 self._start()
             elif time.time() - self.started > 60:
                 fails = 0
@@ -120,6 +124,7 @@ class Renderer:
             self.error = "No Edge or Chrome found on this computer"
             return
         size = config.load().get("look", {}).get("stream_size", "1280x720")
+        self._kill_strays()
         profile = config.STATE_DIR / "render-browser"
         profile.mkdir(parents=True, exist_ok=True)
         log = open(config.STATE_DIR / "render-browser.log", "ab")
@@ -150,10 +155,26 @@ class Renderer:
                 p.wait(5)
             except subprocess.TimeoutExpired:
                 p.kill()
+        self._kill_strays()
+
+    @staticmethod
+    def _kill_strays() -> None:
+        """Every browser process using the jukebox's own profile (Edge spreads over several)."""
+        marker = "render-browser"
+        try:
+            if sys.platform == "win32":
+                subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*" + marker + "*' } | "
+                                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                               capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                subprocess.run(["pkill", "-f", marker], capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def status(self) -> dict:
-        running = bool(self.proc and self.proc.poll() is None)
         fresh = time.time() - self.diag_at < 10
+        running = bool(self.proc and (self.proc.poll() is None or fresh))
         if fresh:
             self.error = ""
         return {"on": self.want, "running": running, "drawing": running and fresh, "error": self.error,
