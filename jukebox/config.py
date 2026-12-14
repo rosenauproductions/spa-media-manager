@@ -46,6 +46,8 @@ DEFAULTS: dict = {
     "look": {"lights": "bubbler", "tilt": 10, "side": 0, "zoom": 1.0, "lift": 0.0, "follow": False, "snow": False, "quality": "auto"},
     # When nobody picked anything: "shuffle" (whole collection) or "favorites".
     "filler": "shuffle",
+    "cards_every": 0,          # minutes: a random song from the cards on show this often (0 = off)
+    "radio": {"stations": [], "station": ""},   # internet radio (filler "radio")
     "no_repeat_minutes": 90,
     # albums with no picture of their own get a cover looked up online (artist + album names only)
     "art_online": True,      # a song that played recently isn't picked again by shuffle

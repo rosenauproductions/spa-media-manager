@@ -214,7 +214,7 @@
     Object.entries(SRC_FIELDS).forEach(([id, k]) => { $(id).value = s.source[k] || ''; });
     kindFields();
     $('g-on').checked = s.guests.enabled; $('g-picks').value = s.guests.picks_per_hour; $('g-skip').value = s.guests.skip_votes;
-    $('g-code').value = s.guests.join_code; $('g-order').value = s.guests.order; $('filler').value = s.filler;
+    $('g-code').value = s.guests.join_code; $('g-order').value = s.guests.order; $('filler').value = s.filler; $('cards-every').value = s.cards_every || 0; radioFields(s.radio || {});
     $('cards-on').checked = s.cards !== false;
     const lk = s.look || {};
     $('lk-lights').value = lk.lights || 'bubbler'; $('lk-tilt').value = lk.tilt ?? 10; $('lk-side').value = lk.side ?? 0;
@@ -248,6 +248,22 @@
     toast('Saved'); refresh();
   });
   // TV look: changes go to the TV as you move the sliders
+  function radioFields(r) {
+    const list = r.stations || [];
+    $('r-list').value = list.map((x) => (x.name ? x.name + ' | ' : '') + x.url).join('\n');
+    const sel = $('r-station'); sel.innerHTML = '';
+    list.forEach((x) => { const o = el('option', '', x.name || x.url); o.value = x.url; sel.appendChild(o); });
+    sel.value = r.station || (list[0] && list[0].url) || '';
+  }
+  $('r-save').onclick = safe(async () => {
+    const stations = $('r-list').value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+      const i = l.lastIndexOf('|');
+      return i >= 0 ? { name: l.slice(0, i).trim(), url: l.slice(i + 1).trim() } : { name: '', url: l };
+    });
+    const station = stations.some((x) => x.url === $('r-station').value) ? $('r-station').value : (stations[0] ? stations[0].url : '');
+    const r = await post('/api/admin/settings', { radio: { stations, station } });
+    radioFields(r.radio || {});
+  });
   let streamPoll = null;
   function streamState(st) {
     const e = $('stream-state'); if (!st || !st.on) { e.textContent = ''; return; }
@@ -286,7 +302,7 @@
   $('s-test').onclick = async () => { $('s-msg').textContent = 'Checking…'; try { const r = await api('/api/admin/source/test'); $('s-msg').textContent = `Connected${r.server ? ' to ' + r.server : ''}: ${r.albums} albums`; } catch (e) { $('s-msg').textContent = e.message; } };
   $('s-rescan').onclick = async () => { $('s-msg').textContent = 'Reading the whole library…'; try { const r = await post('/api/admin/source/rescan'); $('s-msg').textContent = `Found ${r.albums} albums`; albumsLoaded = false; } catch (e) { $('s-msg').textContent = e.message; } };
   $('g-save').onclick = safe(async () => {
-    await post('/api/admin/settings', { guests: { enabled: $('g-on').checked, picks_per_hour: +$('g-picks').value, skip_votes: +$('g-skip').value, join_code: $('g-code').value, order: $('g-order').value }, filler: $('filler').value });
+    await post('/api/admin/settings', { guests: { enabled: $('g-on').checked, picks_per_hour: +$('g-picks').value, skip_votes: +$('g-skip').value, join_code: $('g-code').value, order: $('g-order').value }, filler: $('filler').value, cards_every: +$('cards-every').value });
     toast('Saved'); refresh();
   });
 

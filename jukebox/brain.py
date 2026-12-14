@@ -23,6 +23,7 @@ LESS_SKIP = 2 / 3
 KEEP_HISTORY = 300
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 PER_PAGE = 10           # selection cards on one flip page (phone buttons 1-10)
+RADIO_ID = "radio-live"
 CATEGORY_CACHE = 600    # seconds
 
 
@@ -323,6 +324,10 @@ class Brain:
         if s["filler"] == "favorites" and self.favorites():
             pool = [f for f in self.favorites() if f["id"] not in recent] or self.favorites()
             return random.choice(pool), "favorites"
+        if s["filler"] == "radio" and s["radio"].get("station"):
+            st = next((x for x in s["radio"]["stations"] if x.get("url") == s["radio"]["station"]), {})
+            return {"id": RADIO_ID, "title": st.get("name") or "Radio", "artist": "Internet radio", "album": st.get("name") or "Radio",
+                    "album_id": RADIO_ID, "duration": 0, "radio": True}, "radio"
         if s["filler"] == "cards":   # a random song from the cards on show (the chosen playlist or genre)
             got = self._from_cards(recent)
             if got:
@@ -344,6 +349,10 @@ class Brain:
             return backup, "shuffle"
         pool = [c for c in cands if self.rating(c["id"]) != "never"]
         return (pool[0], "shuffle") if pool else (None, "")
+
+    def _cards_due(self, now: float) -> bool:
+        every = self.settings().get("cards_every") or 0
+        return every > 0 and now - self.st.get("cards_auto_at", 0) >= every * 60
 
     def _from_cards(self, recent: set) -> dict | None:
         cid = self.st["display"].get("category", "all")
@@ -379,6 +388,9 @@ class Brain:
                 r = line[0]
                 self.st["requests"] = [x for x in self.st["requests"] if x["rid"] != r["rid"]]
                 song, why, who = r["song"], "picked", r.get("name") or ""
+            elif self._cards_due(now) and (got := self._from_cards(self._recent_ids(now))):
+                song, why, who = got, "cards", ""   # every few minutes: a song from the cards on show
+                self.st["cards_auto_at"] = now
             else:
                 song, why = self._filler(now)
                 who = ""
@@ -414,6 +426,10 @@ class Brain:
                 cur.update(position=round(position, 1), state=state, updated=now)
             cmds = self.st["commands"]
             self.st["commands"] = []
+            # the radio has no end: leave it when someone picks a song, or a card song is due
+            if cur and cur["song"]["id"] == RADIO_ID and (self.line() or self._cards_due(now)) \
+                    and not any(c["cmd"] == "skip" for c in cmds):
+                cmds = cmds + [{"cmd": "skip"}]
             self.save()
         out = {"commands": [c["cmd"] for c in cmds], **self.volume_and_hours(now)}
         return out
@@ -555,6 +571,11 @@ class Brain:
             "session": self.session_public(),
             "open": self.volume_and_hours()["open"],
         }
+        if cur and cur["song"]["id"] == RADIO_ID:
+            from . import radio
+            st = radio.current()
+            out["radio"] = st.playing() if st else None
+            out["time"] = time.time()
         if gid:
             out["me"] = {"name": self.guest(gid).get("name", ""), "picks_left": self.picks_left(gid),
                          "skip_voted": gid in self.st["skip_votes"]}

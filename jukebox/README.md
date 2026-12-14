@@ -140,3 +140,11 @@ info. The phone shows the media server's frames per second and graphics chip und
 Re-run the Windows install line once so the firewall lets the video out. Code: `stream.py`.
 The disc pictures are also put together on the brain into one sheet (`/api/screen/atlas`), made
 when the brain starts, so a TV loads one picture instead of one per album.
+
+## Internet radio
+
+Owner → Internet radio: list stations (`name | stream address`), pick one, and set "When nobody
+picked" to Internet radio. The brain listens to the station and passes it to the TV about 20 seconds
+behind live (`radio.py`). Each song the station announces (ICY StreamTitle) is looked up on Apple's
+music search for its cover during those 20 seconds, so the arm loads a disc wearing that cover as
+the song starts. A guest's pick, or the "every so many minutes" card song, interrupts the radio.

@@ -358,3 +358,60 @@ def test_filler_plays_from_the_cards_on_show(b, monkeypatch):
     monkeypatch.setattr(b, "category_songs", lambda cid, now=None: xmas if cid == "playlist:xmas" else [])
     got = {b._filler(0)[0]["id"] for _ in range(20)}
     assert got <= {"s20", "s21"} and b._filler(0)[1] == "cards"
+
+
+def test_radio_relays_late_and_reads_song_titles(tmp_path, monkeypatch):
+    import http.server
+    import threading
+    import time as _t
+    from jukebox import radio
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(radio, "DELAY", 0.6)
+    monkeypatch.setattr(radio, "find_cover", lambda a, t: b"JPEG" if t == "Song B" else None)
+    EVERY = 64
+
+    class Icy(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("icy-metaint", str(EVERY))
+            self.send_header("icy-name", "Test FM")
+            self.end_headers()
+            for n, title in enumerate(["Artist A - Song A"] * 4 + ["Artist B - Song B"] * 40):
+                meta = f"StreamTitle='{title}';".encode()
+                meta += b"\0" * (-len(meta) % 16)
+                try:
+                    self.wfile.write(bytes([n % 256]) * EVERY + bytes([len(meta) // 16]) + meta)
+                    self.wfile.flush()
+                except OSError:
+                    return
+                _t.sleep(0.05)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Icy)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    st = radio.tune(f"http://127.0.0.1:{srv.server_address[1]}/live")
+    got = b""
+    for chunk in st.stream():
+        got += chunk
+        if len(got) >= EVERY * 8:
+            break
+    assert b"StreamTitle" not in got and set(got[:EVERY]) == {0}     # sound only, metadata taken out
+    _t.sleep(1.5)
+    p = st.playing()
+    assert p["station"] == "Test FM" and p["track"]["title"] == "Song B" and p["track"]["artist"] == "Artist B"
+    assert (radio.covers_dir() / f"{p['track']['id']}.jpg").read_bytes() == b"JPEG"
+    st.stop = True
+    srv.shutdown()
+
+
+def test_radio_is_the_filler_and_a_pick_interrupts_it(b):
+    config.save({"filler": "radio", "radio": {"stations": [{"name": "KEXP", "url": "http://x/kexp"}], "station": "http://x/kexp"}})
+    now = b.next_song()
+    assert now["song"]["id"] == "radio-live" and now["why"] == "radio"
+    assert b.progress("radio-live", 30, "play")["commands"] == []
+    b.request(b.by_code("A1"), "g1", admin=True)
+    assert b.progress("radio-live", 31, "play")["commands"] == ["skip"]       # a pick ends the radio
+    assert b.next_song()["song"]["id"] == "s00"   # A1

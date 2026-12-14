@@ -15,7 +15,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import art as art_mod, brain as brain_mod, config, sources, stream
+from . import art as art_mod, brain as brain_mod, config, radio, sources, stream
 from .brain import BrainError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -163,6 +163,11 @@ def search(q: str):
 
 @app.get("/api/art/{item_id}")
 def art(item_id: str, size: int = 500):
+    if item_id.startswith("radio-"):   # a radio song's cover, found while the song was still ahead
+        f = radio.covers_dir() / (("".join(c for c in item_id if c.isalnum() or c == "-"))[:40] + ".jpg")
+        if not f.exists():
+            raise HTTPException(404, "No picture")
+        return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
     f = _art_file(item_id, size)
     t = f.with_suffix(".type")
     return FileResponse(f, media_type=t.read_text() if t.exists() else "image/jpeg",
@@ -376,6 +381,7 @@ def _public_settings() -> dict:
         src[k] = ("••••" + src[k][-4:] if k == "jellyfin_api_key" else "•••• (saved)") if src.get(k) else ""
     b = B()
     return {"name": s["name"], "source": src, "guests": s["guests"], "filler": s["filler"], "cards": s["cards"], "look": s["look"],
+            "cards_every": s["cards_every"], "radio": s["radio"],
             "stream": stream.renderer.status(),
             "category": b.st["display"].get("category", "all"),
             "no_repeat_minutes": s["no_repeat_minutes"], "session": b.session_settings(), "hours": b.hours_public(),
@@ -433,8 +439,19 @@ def set_settings(body: dict = Body(...)):
         changes["look"] = out
     if "cards" in body:
         changes["cards"] = bool(body["cards"])
-    if body.get("filler") in ("shuffle", "favorites", "cards"):
+    if body.get("filler") in ("shuffle", "favorites", "cards", "radio"):
         changes["filler"] = body["filler"]
+    if "cards_every" in body:
+        changes["cards_every"] = max(0, min(240, int(body["cards_every"] or 0)))
+    if "radio" in body:
+        rb, out = body["radio"] or {}, {}
+        if isinstance(rb.get("stations"), list):
+            out["stations"] = [{"name": str(x.get("name", ""))[:60], "url": str(x.get("url", "")).strip()[:500]}
+                               for x in rb["stations"][:30]
+                               if isinstance(x, dict) and str(x.get("url", "")).strip().startswith(("http://", "https://"))]
+        if "station" in rb:
+            out["station"] = str(rb["station"] or "").strip()[:500]
+        changes["radio"] = out
     if "no_repeat_minutes" in body:
         changes["no_repeat_minutes"] = max(0, min(1440, int(body["no_repeat_minutes"])))
     if "session" in body:
@@ -545,6 +562,8 @@ def pair_check(pid: str):
 def _with_url(b, cur: dict | None, token: str) -> dict | None:
     if not cur:
         return None
+    if cur["song"]["id"] == brain_mod.RADIO_ID:   # the brain passes the station on, a little late
+        return {**cur, "url": f"/radio/stream?t={token}", "art": ""}
     url = b.source().stream_url(cur["song"]["id"])
     if url.startswith("/"):
         url += f"?t={token}"
@@ -610,6 +629,22 @@ async def screen_art(album_id: str, request: Request, token: str = Depends(scree
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+@app.get("/radio/stream")
+def radio_stream(token: str = Depends(screen)):
+    r = config.load()["radio"]
+    url = r.get("station")
+    if not url:
+        raise HTTPException(404, "No radio station chosen")
+    name = next((x.get("name", "") for x in r.get("stations", []) if x.get("url") == url), "")
+    st = radio.tune(url, name)
+    import time as _t
+    for _ in range(100):   # wait for the first sound so the right kind of audio is announced
+        if st.chunks or st.error:
+            break
+        _t.sleep(0.1)
+    return StreamingResponse(st.stream(), media_type=st.content_type, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/media/{song_id}")

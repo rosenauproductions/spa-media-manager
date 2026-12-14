@@ -775,7 +775,11 @@ async function fetchDisc(i, albumId) {
   await moveArm(REST_POSE, 500);
 }
 function swapTo(albumId) {
-  const i = albumIndex(albumId);
+  let i = albumIndex(albumId);
+  if (i < 0 && String(albumId).startsWith('radio-') && N) {   // a radio song: any disc, wearing that song's cover
+    let h = 0; for (const ch of String(albumId)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    i = h % N; if (i === onTable) i = (i + 1) % N;
+  }
   const job = busy.then(async () => {
     if (i < 0 || !discs) return;
     if (onTable === i) { spinning = true; return; }
@@ -962,7 +966,8 @@ function showNowText(now) {
   const s = now.song;
   $('title').textContent = s.title;
   $('sub').textContent = [s.artist, s.album].filter(Boolean).join(' · ');
-  $('why').textContent = now.why === 'picked' ? 'NOW PLAYING' + (now.by ? ' · PICKED BY ' + now.by.toUpperCase() : '') : 'NOW PLAYING · SHUFFLE';
+  $('why').textContent = now.why === 'picked' ? 'NOW PLAYING' + (now.by ? ' · PICKED BY ' + now.by.toUpperCase() : '')
+    : now.why === 'radio' ? 'ON THE RADIO' + (now.by ? ' · ' + String(now.by).toUpperCase() : '') : 'NOW PLAYING · SHUFFLE';
 }
 let lastV = null;
 let shownName = null;

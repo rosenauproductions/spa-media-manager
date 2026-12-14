@@ -95,9 +95,23 @@
   core.refresh = async function () {
     try {
       core.state = await core.api('/api/state'); hook('onState', core.state);
+      radioTrack(core.state);
       if (core.state.source === 'tv' && Date.now() - local.synced > 30 * 60000) syncLocal();
     } catch (e) { /* next time */ }
   };
+
+  // ---------- internet radio: the brain plays it ~20 s behind live and says when each song starts ----------
+  let radioShown = null;
+  function radioTrack(st) {
+    const r = st && st.radio, now = st && st.now;
+    if (!r || !now || now.song.id !== 'radio-live') { radioShown = null; return; }
+    const skew = (st.time || Date.now() / 1000) - Date.now() / 1000;      // the brain's clock minus ours
+    const soon = r.next && r.next.at - (Date.now() / 1000 + skew) < 6;    // start the arm a few seconds early
+    const t = soon ? r.next : r.track;
+    if (!t || t.id === radioShown) return;
+    radioShown = t.id;
+    hook('onNow', { ...now, song: t, why: 'radio', by: r.station });
+  }
 
   // ---------- music on this TV itself (or a USB stick in it), through the TV app ----------
   const app = window.JukeboxApp;
