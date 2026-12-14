@@ -255,14 +255,17 @@ const fx = new THREE.Group(); inside.add(fx);
 let fxStyle = null, fxTick = null;
 const FX_Z = B.zf - 0.035;
 // a path up the left side, across the top with round corners, down the right side
-function archCurve(inset, yb, z) {
+function archCurve(inset, yb, z, back) {
   const xl = B.x0 + inset, xr = B.x1 - inset, yt = B.y1 - inset, r = 0.04;
   const pts = [];
+  // back: the tube comes from the back of the case along the floor corner, bends up at the front
+  if (back) for (let zz = back; zz < z - r; zz += 0.03) pts.push(new THREE.Vector3(xl, yb, zz));
   for (let y = yb; y < yt - r; y += 0.02) pts.push(new THREE.Vector3(xl, y, z));
   for (let k = 0; k <= 6; k++) { const a = Math.PI - (k / 6) * Math.PI / 2; pts.push(new THREE.Vector3(xl + r + r * Math.cos(a), yt - r + r * Math.sin(a), z)); }
   for (let x = xl + r + 0.02; x < xr - r; x += 0.03) pts.push(new THREE.Vector3(x, yt, z));
   for (let k = 0; k <= 6; k++) { const a = Math.PI / 2 - (k / 6) * Math.PI / 2; pts.push(new THREE.Vector3(xr - r + r * Math.cos(a), yt - r + r * Math.sin(a), z)); }
   for (let y = yt - r - 0.02; y >= yb; y -= 0.02) pts.push(new THREE.Vector3(xr, y, z));
+  if (back) for (let zz = z - r; zz >= back; zz -= 0.03) pts.push(new THREE.Vector3(xr, yb, zz));
   return new THREE.CatmullRomCurve3(pts, false, 'centripetal');
 }
 function tubeColors(geo, segs, radial, colorAt) {
@@ -285,7 +288,7 @@ function addLights(colors) {
 }
 const LIGHT_SHOWS = {
   bubbler() {   // Wurlitzer-style bubble tubes: a color wheel turns behind them, bubbles rise
-    const curve = archCurve(0.04, B.y0 + 0.012, FX_Z), segs = 220, radial = 10;
+    const curve = archCurve(0.04, B.y0 + 0.012, FX_Z, B.zb + 0.02), segs = 320, radial = 10;   // through the case, from the back
     const geo = new THREE.TubeGeometry(curve, segs, 0.014, radial, false);
     const paint = tubeColors(geo, segs, radial, (u, t, c) => c.setHSL((u * 0.9 + t * 0.04) % 1, 0.95, 0.56));
     fx.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
@@ -1092,7 +1095,8 @@ function frame(now) {
     if (portalShown()) {
       const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
       placeVideo();
-      if (flipping || cardsDirty || now - cardsAt > 500) { cardsDirty = false; cardsAt = now; placeCamera(now, dt); placeCards(); renderer.render(book, camera); }
+      // only when something changed (a flip, a new page, a highlight), and only as big as the card strip
+      if (flipping || cardsDirty) { cardsDirty = false; cardsAt = now; placeCamera(now, dt); placeCards(); cardsOnly(); renderer.render(book, camera); }
     }
     return;
   }
@@ -1265,7 +1269,7 @@ async function setupServerPicture() {
     hq = { composer, bloom, render() { composer.render(); } };
   } catch (e) { console.error('server picture', e); }
   sharpenTextures();
-  setLevel(0);
+  setLevel(/SwiftShader|llvmpipe|Software/i.test(gpuName()) ? LEVELS.length - 1 : 0);   // no graphics card: start plain
 }
 function sharpenTextures() {
   const max = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -1295,7 +1299,13 @@ let lastStepUp = 0;
 const PAD = { x: 0.01, top: 0.03, bottom: 0.012 };   // the lit arches around the glass belong to the window
 function portalOn() { return !look.follow && !look.sway && look.portal !== false; }   // a still camera, or it can't line up
 const _pv = new THREE.Vector3();
-function portalRect(w, h) {   // where the window lands in a w x h picture, in whole pixels (multiples of 8)
+function fullView(fn) {   // project with the whole screen's camera, even while the TV draws only the card strip
+  const v = camera.view && camera.view.enabled ? { ...camera.view } : null;
+  if (v) camera.clearViewOffset();
+  try { return fn(); } finally { if (v) camera.setViewOffset(v.fullWidth, v.fullHeight, v.offsetX, v.offsetY, v.width, v.height); }
+}
+function portalRect(w, h) { return fullView(() => portalRect0(w, h)); }
+function portalRect0(w, h) {   // where the window lands in a w x h picture, in whole pixels (multiples of 8)
   camera.updateMatrixWorld();
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of [[B.x0 - PAD.x, B.y0 - PAD.bottom], [B.x1 + PAD.x, B.y0 - PAD.bottom], [B.x0 - PAD.x, B.y1 + PAD.top], [B.x1 + PAD.x, B.y1 + PAD.top]]) {
@@ -1367,8 +1377,36 @@ async function pollBackdrop() {
 }
 function portalShown() {
   const on = streamShown && portalOn() && backdropOK && video.videoWidth > 0;
-  if (document.body.classList.contains('portal') !== on) { document.body.classList.toggle('portal', on); cardsDirty = true; if (!on) video.removeAttribute('style'); }
+  if (document.body.classList.contains('portal') !== on) {
+    document.body.classList.toggle('portal', on); cardsDirty = true;
+    if (!on) { video.removeAttribute('style'); video.dataset.at = ''; cardsRect = null; camera.clearViewOffset(); canvas.removeAttribute('style'); applyQuality(); }
+  }
   return on;
+}
+// the TV's 3D canvas shrinks to just the card strip: a small layer over the video is far cheaper for old TV chips
+let cardsRect = null;
+const _box = new THREE.Box3();
+function cardsOnly() {
+  const W = innerWidth, H = innerHeight;
+  camera.updateMatrixWorld();
+  _box.setFromObject(book);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  fullView(() => {
+    for (let i = 0; i < 8; i++) {
+      _pv.set(i & 1 ? _box.max.x : _box.min.x, i & 2 ? _box.max.y : _box.min.y, i & 4 ? _box.max.z : _box.min.z).project(camera);
+      const px = (_pv.x + 1) / 2 * W, py = (1 - _pv.y) / 2 * H;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    }
+  });
+  const padY = (y1 - y0) * 0.6, padX = 8;   // room for the cards to swing out while flipping
+  const r = { x: Math.max(0, Math.floor(x0 - padX)), y: Math.max(0, Math.floor(y0 - padY)) };
+  r.w = Math.min(W, Math.ceil(x1 + padX)) - r.x; r.h = Math.min(H, Math.ceil(y1 + padY)) - r.y;
+  if (r.w < 8 || r.h < 8) return;
+  if (cardsRect && ['x', 'y', 'w', 'h'].every((k) => cardsRect[k] === r[k])) return;
+  cardsRect = r;
+  Object.assign(canvas.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px', right: 'auto', bottom: 'auto' });
+  renderer.setSize(r.w, r.h, false);
+  camera.setViewOffset(W, H, r.x, r.y, r.w, r.h);
 }
 function placeVideo() {   // the video goes exactly where the server cut it from
   const [w, h] = (look.stream_size || '1280x720').split('x').map(Number);
