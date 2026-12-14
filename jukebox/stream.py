@@ -152,6 +152,9 @@ class Renderer:
                     self.error = f"The 3D browser stopped (code {self.proc.poll()}) without drawing: {self._log_tail()}"
                     if sys.platform == "win32" and self.fast and not self.gave_up and self.angle_i < len(ANGLES) - 1:
                         self.angle_i += 1      # that way to the NVIDIA card didn't work: try the next
+                    elif sys.platform == "win32" and self.fast and not self.gave_up:
+                        self.angle_i, self.gave_up = 0, True
+                        self.note = "The NVIDIA card couldn't be reached from the background service, so the built-in graphics draw it"
                 self._start()
             elif self._wrong_card():
                 self.angle_i += 1
