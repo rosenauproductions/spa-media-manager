@@ -60,7 +60,7 @@
       <button id="pin-go" class="primary">Unlock</button>
     </div>
     <div id="owner" class="hidden">
-      <div class="otabs"><button data-o="play" class="on">Play</button><button data-o="music">Music</button><button data-o="scene">Scene</button><button data-o="view">Screen</button><button data-o="tv">TV &amp; server</button></div>
+      <div class="otabs"><button data-o="play" class="on">Play</button><button data-o="music">Music</button><button data-o="look" onclick="location.href='/editor'">Look ✎</button><button data-o="tv">TV &amp; server</button></div>
       <div class="otab" data-otab="play">
       <div class="row"><button id="c-pause" class="ghost">Pause</button><button id="c-play" class="ghost">Play</button><button id="c-skip" class="ghost">Skip</button></div>
       <h2>Session timer</h2>
@@ -206,6 +206,7 @@
       <div class="otab" data-otab="tv">
       <h2>Picture</h2>
       <label class="field">Picture quality<select id="lk-quality"><option value="auto">Auto (lowers itself if the TV is slow)</option><option value="high">High</option><option value="medium">Medium</option><option value="game">Game mode (simple lighting, much faster on old TVs)</option><option value="low">Low</option><option value="still">Still (for very slow TVs: redraws only when something moves)</option></select></label>
+      <div class="hidden">
       <h3>Heavy effects (when the TV draws the 3D itself)</h3>
       <p class="small dim">Untick to switch an effect off and watch the TV's frames a second (TVs list below). The media server's picture keeps them all.</p>
       <div id="off-list">
@@ -219,6 +220,8 @@
       <label class="check"><input type="checkbox" data-off="snow"> Snow</label>
       </div>
       <div class="row"><button class="ghost" id="off-all">All effects off</button><button class="ghost" id="off-none">All back on</button></div>
+      </div>
+      <p><a class="primary" style="display:inline-block;padding:10px 16px;border-radius:10px;text-decoration:none;color:#111;background:#F2A541" href="/editor">Open the editor ✎</a> <span class="small dim">Camera, lights, bezel, title, changer, tubes, cards, plates and heavy effects</span></p>
       <h3>Draw on the media server</h3>
       <label class="check"><input id="lk-stream" type="checkbox"> Draw the 3D on the media server and send it to the TV as video (for slow TVs)</label>
       <label class="check"><input id="lk-fast" type="checkbox"> Draw it on the NVIDIA card (untick for the built-in Intel graphics)</label>

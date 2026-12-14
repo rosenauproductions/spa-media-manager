@@ -280,6 +280,8 @@
   }
   // owner settings in tabs: Play, Music, Scene, Screen, TV & server
   function showOtab(k) {
+    if (k === 'look') { location.href = '/editor'; return; }   // the look has its own editor page
+    if (k === 'scene' || k === 'view') k = 'play';
     document.querySelectorAll('.otabs button').forEach((b) => b.classList.toggle('on', b.dataset.o === k));
     document.querySelectorAll('.otab').forEach((t) => t.classList.toggle('on', t.dataset.otab === k));
     try { localStorage.setItem('jbOtab', k); } catch (e) { /* private */ }
@@ -353,8 +355,8 @@
   let lookTimer = null;
   function sendLook() {
     lookLabels(); clearTimeout(lookTimer);
-    lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { lights: $('lk-lights').value, tilt: +$('lk-tilt').value,
-      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, changer: $('lk-changer').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked, place, tube: tubeValues(), light: lightValues(), rig: rigValues(), bezel: bezelValues(), title: titleValues(), off: offValues(), ov: { on: $('ov-on').checked, flat: $('ov-flat').checked, tilt: +$('ov-tilt').value, turn: +$('ov-turn').value, depth: +$('ov-depth').value } } }).then((r) => streamState(r && r.stream))), 250);
+    // everything about the look itself is in the editor (/editor); here only the TV and the media server
+    lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { quality: $('lk-quality').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked } }).then((r) => streamState(r && r.stream))), 250);
   }
   const bzInputs = () => [...document.querySelectorAll('input.bz')];
   function bezelLabels() { bzInputs().forEach((i) => { $('bz-' + i.dataset.k + '-v').textContent = i.dataset.k === 'line' ? (+i.value) + ' px' : (+i.value) + '%'; }); }

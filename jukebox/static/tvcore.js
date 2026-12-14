@@ -8,8 +8,10 @@
   // ?render=KEY: the media server's hidden browser drawing the 3D for a TV. It follows what's
   // playing but plays nothing itself and never moves the queue.
   const RENDER = new URLSearchParams(location.search).get('render') || '';
+  // ?preview=1: inside the owner's editor. Shows the jukebox like the TV, plays nothing, needs the owner's login.
+  const PREVIEW = new URLSearchParams(location.search).get('preview') === '1';
   const core = {
-    render: !!RENDER,
+    render: !!RENDER, preview: PREVIEW,
     token: RENDER || localStorage.getItem(TOKEN_KEY) || '', now: null, state: null, albums: [], open: true,
     baseVolume: parseFloat(localStorage.getItem('jbVolume') || '1'), brainVolume: 100, audio: null, ui: {},
   };
@@ -18,7 +20,7 @@
 
   core.api = async function (path, opts = {}) {
     const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Screen-Token': core.token, ...(opts.headers || {}) } });
-    if (r.status === 401 && path.startsWith('/api/screen/') && !path.startsWith('/api/screen/pair')) { core.token = ''; localStorage.removeItem(TOKEN_KEY); pair(); throw new Error('unpaired'); }
+    if (r.status === 401 && !core.preview && path.startsWith('/api/screen/') && !path.startsWith('/api/screen/pair')) { core.token = ''; localStorage.removeItem(TOKEN_KEY); pair(); throw new Error('unpaired'); }
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body.detail || r.statusText);
     return body;
@@ -169,7 +171,7 @@
   }
 
   function begin() {
-    if (core.render) return mirror();
+    if (core.render || core.preview) return mirror();
     hook('onReady');
     core.loadAlbums(); core.refresh(); core.playNext();
     setInterval(report, 1000); setInterval(core.refresh, 2000); setInterval(core.loadAlbums, 10 * 60 * 1000);
@@ -192,6 +194,6 @@
       if (e.key === 'MediaTrackNext' || e.key === 'MediaFastForward') { core.playNext(); e.preventDefault(); return; }
       hook('onKey', e);
     });
-    if (core.token) begin(); else pair();
+    if (core.token || core.preview) begin(); else pair();
   };
 })();

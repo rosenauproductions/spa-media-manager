@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0C10">
+<title>Jukebox editor</title>
+<link rel="stylesheet" href="/static/editor.css">
+</head>
+<body>
+<header class="bar">
+  <a href="/" class="back">‹ Jukebox</a>
+  <b>Editor</b>
+  <span id="saved" class="dim small">Loading…</span>
+</header>
+<div id="login" class="login hidden">
+  <p>Owner PIN</p>
+  <div class="row"><input id="pin" type="password" inputmode="numeric" autocomplete="off"><button id="pin-go" class="primary">Open</button></div>
+  <p id="login-msg" class="small dim"></p>
+</div>
+<div id="ed" class="ed hidden">
+  <div class="stagecol">
+    <div class="stage"><iframe id="pv" title="Preview of the TV" src="about:blank"></iframe></div>
+    <p class="hint small dim">Tap something on the picture to change it. Drag to move it; pinch (or scroll) to size it.</p>
+    <div id="chips" class="chips"></div>
+  </div>
+  <aside class="panel">
+    <h2 id="p-title">Pick something</h2>
+    <p id="p-note" class="small dim"></p>
+    <div id="p-fields"></div>
+    <div class="row"><button class="ghost" id="p-reset">Put this back as made</button></div>
+  </aside>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="/static/editor.js"></script>
+</body>
+</html>

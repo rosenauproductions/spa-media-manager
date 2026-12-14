@@ -1375,8 +1375,8 @@ function showState(st) {
   if (!ol.children.length) { const li = document.createElement('li'); li.textContent = 'Shuffle. Pick something!'; ol.appendChild(li); }
   const d = st.display || {};
   cardsOn = d.cards !== false; book.visible = cardsOn && !overlayCards(); showOverlayCards();
-  applyLook(st.look);
-  if (!core.render) wantStream(!!(st.look && st.look.stream));
+  applyLook(editLook || st.look);
+  if (!core.render && !core.preview) wantStream(!!(st.look && st.look.stream));
   if (lastV !== null && d.v !== lastV) loadSelection(d.dir || 1);
   lastV = d.v;
 }
@@ -1823,6 +1823,135 @@ function showOverlayCards() {
   // flat: straight on, no perspective (page turns become a flat flip, the cheapest look)
   if (o.flat) { ovEl.style.transform = `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})`; return; }
   ovEl.style.transform = `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1}) perspective(${o.depth || 900}px) rotateX(${o.tilt ?? 25}deg) rotateY(${o.turn || 0}deg)`;
+}
+
+// ---------- preview inside the owner's editor (/tv?preview=1 in /editor) ----------
+// Tap an item to pick it (the editor then shows only its settings), drag to move it, pinch or
+// scroll to size it. The editor sends the look it's editing; it wins over the saved one here.
+let editLook = null, selItem = null;
+const EDIT_DOM = { title: '#title-ov', cards: '#cards-ov', now: '.now-plate', next: '.next-plate', join: '.join-plate' };
+function hitItem(x, y) {
+  for (const [item, sel] of Object.entries(EDIT_DOM)) {   // flat things on top first
+    const e = document.querySelector(sel);
+    if (!e || getComputedStyle(e).display === 'none' || getComputedStyle(e).visibility === 'hidden') continue;
+    const r = e.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return item;
+  }
+  if (bezelOn() && bezelEl.querySelector('path')) {   // on the frame itself (outside its hole)?
+    const path = bezelEl.querySelector('path'), svg = bezelEl.querySelector('svg'), pt = svg.createSVGPoint();
+    pt.x = x / innerWidth * 1920; pt.y = y / innerHeight * 1080;
+    try { if (path.isPointInFill(pt)) return 'bezel'; } catch (e) { /* old browser */ }
+  }
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1), camera);
+  // the cabinet's glass and frame are in front of everything: look for the things inside first
+  let hits = ray.intersectObjects([book, archG, fx, rig].filter((o) => o.visible), true);
+  if (!hits.length && cabinet && cabinet.visible) hits = ray.intersectObjects([cabinet], true);
+  for (const h of hits) {
+    if (!h.object.visible) continue;
+    for (let o = h.object; o; o = o.parent) {
+      if (o === archG) return 'arch';
+      if (o === book) return 'cards';
+      if (o === fx) return 'tubes';
+      if (o === rig) return 'changer';
+      if (o === cabinet) return 'view';
+    }
+  }
+  return 'view';
+}
+function itemRect(item) {
+  if (EDIT_DOM[item]) { const e = document.querySelector(EDIT_DOM[item]); if (e && getComputedStyle(e).display !== 'none') return e.getBoundingClientRect(); }
+  if (item === 'cards' && book.visible) return objRect(book);
+  const obj = { arch: archG, tubes: fx, changer: rig }[item];
+  if (obj) return objRect(obj);
+  if (item === 'bezel') return { left: 2, top: 2, right: innerWidth - 2, bottom: innerHeight - 2 };
+  return null;
+}
+function objRect(obj) {
+  const b = new THREE.Box3(), mb = new THREE.Box3();   // only what can be seen
+  obj.updateMatrixWorld(true);
+  obj.traverseVisible((o) => {
+    if (!o.isMesh) return;
+    if (o.isInstancedMesh) { o.computeBoundingBox(); mb.copy(o.boundingBox); }
+    else { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); mb.copy(o.geometry.boundingBox); }
+    b.union(mb.applyMatrix4(o.matrixWorld));
+  });
+  if (b.isEmpty()) return null;
+  b.min.y = Math.max(b.min.y, B.y0);   // the floor hides what's under it
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let k = 0; k < 8; k++) {
+    _tmp.set(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z).project(camera);
+    const sx = (_tmp.x + 1) / 2 * innerWidth, sy = (1 - _tmp.y) / 2 * innerHeight;
+    x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
+  }
+  return { left: Math.max(0, x0), top: Math.max(0, y0), right: Math.min(innerWidth, x1), bottom: Math.min(innerHeight, y1) };
+}
+// what dragging moves, in the look: [object, x key, y key, size key, units]
+function dragTarget(item) {
+  const L = editLook || look;
+  if (['cards', 'now', 'next', 'join'].includes(item)) { L.place = L.place || {}; return { o: (L.place[item] = L.place[item] || {}), x: 'x', y: 'y', s: 's', lim: 100, smin: 0.4, smax: 2.5 }; }
+  if (item === 'title') { L.title = L.title || {}; return { o: L.title, x: 'x', y: 'y', s: 'size', lim: 50, ylo: -20, yhi: 100, smin: 2, smax: 20 }; }
+  if (item === 'changer') { L.rig = L.rig || {}; return { o: L.rig, x: 'x', y: 'y', s: 's', lim: 0.3, world: true, smin: 0.4, smax: 1.6 }; }
+  return null;
+}
+function sendEdit() { try { parent.postMessage({ type: 'look', look: JSON.parse(JSON.stringify(editLook || look)), from: 'preview' }, location.origin); } catch (e) { /* no editor */ } }
+if (core.preview) {
+  document.body.classList.add('preview');
+  const box = document.createElement('div'); box.id = 'sel-box'; document.body.appendChild(box);
+  const showBox = () => {
+    const r = selItem && itemRect(selItem);
+    box.style.display = r ? 'block' : 'none';
+    if (r) Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: (r.right - r.left) + 'px', height: (r.bottom - r.top) + 'px' });
+  };
+  setInterval(showBox, 150);
+  addEventListener('message', (e) => {
+    if (e.origin !== location.origin) return;
+    const d = e.data || {};
+    if (d.type === 'look' && d.look) { editLook = d.look; applyLook(editLook); placePlates(); }
+    if (d.type === 'select') { selItem = d.item; showBox(); }
+  });
+  const pts = new Map();
+  let drag = null;
+  const tell = () => parent.postMessage({ type: 'select', item: selItem }, location.origin);
+  addEventListener('pointerdown', (e) => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      selItem = hitItem(e.clientX, e.clientY); tell(); showBox();
+      const t = dragTarget(selItem);
+      drag = t && { t, x: e.clientX, y: e.clientY, ox: +t.o[t.x] || 0, oy: +t.o[t.y] || 0, os: +t.o[t.s] || (t.s === 'size' ? 6 : 1), d0: 0 };
+      if (drag && t.world) {   // screen pixels to metres at the changer's distance
+        const dist = camera.position.distanceTo(new THREE.Box3().setFromObject(rig).getCenter(new THREE.Vector3()));
+        drag.k = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / innerHeight;
+      }
+    } else if (pts.size === 2 && drag) { const [a, b] = [...pts.values()]; drag.d0 = Math.hypot(a.x - b.x, a.y - b.y); drag.os = +drag.t.o[drag.t.s] || drag.os; }
+  });
+  addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId) || !drag) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const t = drag.t, clamp = THREE.MathUtils.clamp;
+    if (pts.size >= 2 && drag.d0) {   // pinch: size
+      const [a, b] = [...pts.values()];
+      t.o[t.s] = +clamp(drag.os * Math.hypot(a.x - b.x, a.y - b.y) / drag.d0, t.smin, t.smax).toFixed(3);
+    } else {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (t.world) { t.o[t.x] = +clamp(drag.ox + dx * drag.k, -t.lim, t.lim).toFixed(3); t.o[t.y] = +clamp(drag.oy - dy * drag.k, -t.lim, t.lim).toFixed(3); }
+      else {
+        t.o[t.x] = +clamp(drag.ox + dx / innerWidth * 100, -t.lim, t.lim).toFixed(2);
+        t.o[t.y] = +clamp(drag.oy + dy / innerHeight * 100, t.ylo ?? -t.lim, t.yhi ?? t.lim).toFixed(2);
+      }
+    }
+    applyLook(editLook || look); placePlates(); showBox(); sendEdit();
+  });
+  const up = (e) => { pts.delete(e.pointerId); if (!pts.size) drag = null; };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  addEventListener('wheel', (e) => {   // scroll: size
+    const t = dragTarget(selItem); if (!t) return;
+    e.preventDefault();
+    const cur = +t.o[t.s] || (t.s === 'size' ? 6 : 1);
+    t.o[t.s] = +THREE.MathUtils.clamp(cur * (1 - e.deltaY * 0.001), t.smin, t.smax).toFixed(3);
+    applyLook(editLook || look); placePlates(); showBox(); sendEdit();
+  }, { passive: false });
+  try { parent.postMessage({ type: 'ready' }, location.origin); } catch (e) { /* alone */ }
 }
 
 // ---------- go ----------

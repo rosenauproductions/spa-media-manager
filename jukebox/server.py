@@ -72,6 +72,8 @@ def screen(request: Request) -> str:
     if token and hmac.compare_digest(token, stream.KEY):   # the media server's hidden 3D browser
         return token
     if not B().screen_ok(token):
+        if is_admin(request):   # the owner's editor previewing the TV
+            return "preview"
         raise HTTPException(401, "This TV isn't paired yet")
     return token
 
@@ -80,6 +82,11 @@ def screen(request: Request) -> str:
 @app.get("/")
 def phone_page():
     return FileResponse(STATIC / "remote.html")
+
+
+@app.get("/editor")
+def editor_page():
+    return FileResponse(STATIC / "editor.html")
 
 
 @app.get("/tv")
