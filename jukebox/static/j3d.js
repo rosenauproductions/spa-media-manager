@@ -1376,7 +1376,13 @@ function showState(st) {
   const d = st.display || {};
   cardsOn = d.cards !== false; book.visible = cardsOn && !overlayCards(); showOverlayCards();
   applyLook(editLook || st.look);
-  if (!core.render && !core.preview) wantStream(!!(st.look && st.look.stream));
+  if (!core.render && !core.preview) {
+    wantStream(!!(st.look && st.look.stream));
+    // the media server restarts its drawing when its size or card changes: connect again soon, not after the slow retries
+    const sk = st.look ? [st.look.stream_size, st.look.stream_fast, st.look.portal].join() : '';
+    if (streamWanted && streamKey && sk !== streamKey) { streamFails = 0; clearTimeout(streamTry); streamNote = 'media server restarting…'; dropStream(); streamTry = setTimeout(connectStream, 5000); }
+    streamKey = sk;
+  }
   if (lastV !== null && d.v !== lastV) loadSelection(d.dir || 1);
   lastV = d.v;
 }
@@ -1448,7 +1454,7 @@ function frame(now) {
 }
 
 // ---------- 3D drawn on the media server, sent here as video (jukebox/stream.py) ----------
-let streamShown = false, streamWanted = false, streamPc = null, streamTry = null, streamFails = 0, streamNote = '';
+let streamKey = '', streamShown = false, streamWanted = false, streamPc = null, streamTry = null, streamFails = 0, streamNote = '';
 const video = document.createElement('video');
 video.id = 'stream'; video.muted = true; video.playsInline = true; video.autoplay = true;
 document.body.insertBefore(video, canvas.nextSibling);
