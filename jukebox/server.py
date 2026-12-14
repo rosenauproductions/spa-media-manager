@@ -551,6 +551,20 @@ def stream_answer(body: dict = Body(...)):
     return {"ok": stream.hub.answer(str(body.get("id", "")), str(body.get("sdp", "")))}
 
 
+_seated = {"id": None}   # the song whose disc the media server's arm has set on the turntable
+
+
+@app.post("/api/stream/seated", dependencies=[Depends(_render_key)])
+def stream_seated(body: dict = Body(...)):
+    _seated["id"] = str(body.get("id") or "")
+    return {"ok": True}
+
+
+@app.get("/api/stream/seated")
+def stream_seated_get():
+    return _seated
+
+
 @app.post("/api/stream/diag", dependencies=[Depends(_render_key)])
 def stream_diag(body: dict = Body(...)):
     import time as _t

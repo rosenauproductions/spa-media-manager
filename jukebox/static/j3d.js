@@ -1401,6 +1401,14 @@ window.jukeboxBack = () => { if (cardSel >= 0) { cardSel = -1; repaintCards(); r
 // ---------- frame loop ----------
 let lastFrame = 0;
 let lastDraw = 0;
+async function seatedThere(sid) {
+  const until = Date.now() + 40000;
+  while (Date.now() < until && streamShown) {
+    try { const r = await core.api('/api/stream/seated'); if (r.id === sid) break; } catch (e) { break; }
+    await new Promise((res) => setTimeout(res, 300));
+  }
+  await new Promise((res) => setTimeout(res, 500));   // the video runs about half a second behind
+}
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
@@ -1839,8 +1847,14 @@ $('credit').textContent = cab.credit;
     onNow(now) {
       showNowText(now);
       if (!now) return null;
-      const id = now.song.album_id || now.song.id;
-      return discs ? swapTo(id) : null;
+      const id = now.song.album_id || now.song.id, sid = now.song.id;
+      if (!discs) return null;
+      const job = swapTo(id);
+      // the media server drawing for a TV: say when this disc is on the turntable
+      if (core.render) { job.then(() => core.post('/api/stream/seated', { id: sid })).catch(() => {}); return job; }
+      // a TV watching the media server's picture: the music waits for the disc there too (the picture is a bit behind)
+      if (streamShown) return Promise.all([job, seatedThere(sid)]);
+      return job;
     },
     onState: showState,
     onKey,

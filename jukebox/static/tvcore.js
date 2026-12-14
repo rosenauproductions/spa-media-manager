@@ -59,7 +59,8 @@
       if (core.now) {
         const a = core.audio;
         a.pause(); a.src = playable(core.now.url); a.load(); core.applyVolume();
-        if (wait && wait.then) await Promise.race([wait, new Promise((res) => setTimeout(res, 15000))]);
+        // the song starts once the disc is on the turntable (the arm can take a while on a big wheel)
+        if (wait && wait.then) await Promise.race([wait, new Promise((res) => setTimeout(res, 45000))]);
         await a.play().catch(() => { $('tap').classList.remove('hidden'); });
       } else {
         core.audio.removeAttribute('src');
