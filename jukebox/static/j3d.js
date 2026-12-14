@@ -701,7 +701,8 @@ function layoutTrack() {
   discs.count = k;
   discs.instanceMatrix.needsUpdate = true; cells.needsUpdate = true;
 }
-function loadPoint(i, out) {   // where disc i is picked up (the track brings it there)
+function loadPoint(i, out) {   // where disc i is picked up (the track, or the wheel, brings it there)
+  if (V2) return out.copy(TOP);
   return out.set(cx, B.y0 + discY, cz + ARC_R);
 }
 
@@ -813,6 +814,7 @@ function slotPose(i) {
 const TT_POSE = { a: Math.PI / 2, L: LT, r: 1 };
 const REST_POSE = { a: 0.95, L: LT, r: 1 };           // up and forward, clear of the carousel and the disc
 const waitPose = (i) => ({ a: 0.95, L: slotPose(i).L, r: 0 });  // over the slot while the carousel turns
+const pulledPose = (i) => { const p = slotPose(i); return { ...p, L: p.L + RD * 1.5 }; };   // v2: the disc lifted clear of the wheel
 
 // ---------- animation helpers ----------
 const tweens = new Set();
@@ -847,6 +849,7 @@ let busy = Promise.resolve();
 const albumIndex = (id) => core.albums.findIndex((a) => a.id === id);
 
 function turnTrayTo(i) {
+  if (V2) return turnWheelTo(i);
   // move the track the short way round until disc i is at the pick-up point
   let delta = (((i * GAP - trackPos) % PATH) + PATH * 1.5) % PATH - PATH / 2;
   const from = trackPos, ms = 500 + Math.min(2600, Math.abs(delta) * 2600);
@@ -860,7 +863,10 @@ async function putBack() {
   held.rotation.set(0, 0, 0);
   await moveArm(TT_POSE, 600);
   await setGrip(0); carrying = true;
-  await Promise.all([turnTrayTo(i), moveArm(slotPose(i), 1500)]);
+  if (V2) {   // over the wheel, then straight down into its slot
+    await Promise.all([turnTrayTo(i), moveArm(pulledPose(i), 1300)]);
+    await moveArm(slotPose(i), 500);
+  } else await Promise.all([turnTrayTo(i), moveArm(slotPose(i), 1500)]);
   await setGrip(1); carrying = false; held.visible = false; setSlot(i, true); onTable = null;
 }
 async function fetchDisc(i, albumId) {
@@ -869,6 +875,7 @@ async function fetchDisc(i, albumId) {
   await moveArm(slotPose(i), 450);
   await setGrip(0);
   setSlot(i, false); setHeldArt(albumId); carrying = true; held.visible = true; heldFollow();
+  if (V2) await moveArm(pulledPose(i), 600);   // pull it straight up out of the wheel first
   await moveArm(TT_POSE, 1600);
   await setGrip(1); carrying = false; onTable = i; spinning = true;
   held.position.copy(ON_TT); held.quaternion.identity();
@@ -883,7 +890,6 @@ function swapTo(albumId) {
   const job = busy.then(async () => {
     if (i < 0 || !discs) return;
     if (onTable === i) { spinning = true; return; }
-    if (V2) { focus(true); if (onTable != null) await wheelPutBack(); await wheelFetch(i, albumId); focus(false); return; }
     focus(true);
     if (onTable != null) { await putBack(); await moveArm({ ...waitPose(i), L: arm.L }, 500); }
     await fetchDisc(i, albumId);
@@ -900,7 +906,7 @@ function swapTo(albumId) {
 // turntable in front. The wheel can hold any number of albums: the part under the floor isn't drawn,
 // so its loop is as long as the library needs.
 const WR = 0.17;                                   // wheel radius to the disc centres
-const WC = new THREE.Vector3(mid.x, B.y0 - 0.015, B.zf - 0.07 - RD - 0.05);   // the axle, just under the floor
+const WC = new THREE.Vector3(mid.x, B.y0 - 0.015, PIV.z - 0.012);   // the axle, just under the floor, behind the arm's pivot
 const DTH = 0.0065 / WR;                           // angle between neighbouring discs (a little air between them)
 const TT2 = new THREE.Vector3(mid.x, B.y0 + RD + 0.03, B.zf - 0.06);           // upright turntable, in front
 const TOP = new THREE.Vector3(WC.x, WC.y + WR, WC.z);                         // pick-up point
@@ -913,7 +919,7 @@ const Q_WHEEL = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4()
 const Q_FRONT = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1));   // the disc faces you
 const v2 = { pos: new THREE.Vector3(), q: new THREE.Quaternion(), grip: 1 };
 if (V2) {
-  tray.visible = false; tt.visible = false; mech.visible = false;
+  tray.visible = false; tt2.visible = false; v2arm.visible = false;   // the same flat turntable and arm as version 1
   // the slot in the floor the wheel turns through
   const slotW = 2 * (WR + RD) + 0.02, slot = new THREE.Mesh(new THREE.PlaneGeometry(slotW, 2 * RD + 0.03), new THREE.MeshBasicMaterial({ color: 0x050506 }));
   slot.rotation.x = -Math.PI / 2; slot.position.set(WC.x, B.y0 + 0.0008, WC.z); wheel.add(slot);
@@ -1316,12 +1322,12 @@ function frame(now) {
   if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
   runTweens(now);
   const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
-  if (V2) wheelTick(dt);
-  else if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
+  if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
   if (fxTick) fxTick(now / 1000, dt);
   snowTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
-  if (!V2) { poseArm(); if (carrying) heldFollow(); }
+  poseArm();
+  if (carrying) heldFollow();
   placeCamera(now, dt);
   placeCards();
   if (core.render) { blackCards(portalOn() || overlayCards()); book.visible = cardsOn; serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
