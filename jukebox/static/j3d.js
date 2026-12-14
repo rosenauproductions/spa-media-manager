@@ -791,9 +791,11 @@ function swapTo(albumId) {
 let camFocus = 0, camFocusTarget = 0, cardsOn = true;
 const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
 function focus(on) { camFocusTarget = on && look.follow ? 1 : 0; }
+let cabinet = null;
 function applyLook(l) {
   if (!l) return;
   Object.assign(look, l);
+  if (cabinet) cabinet.visible = look.body !== false;   // the owner can hide the wooden cabinet (speed test)
   if (!look.follow) camFocusTarget = 0;
   setLights(l.lights);
   setSnow(!!l.snow);
@@ -1121,7 +1123,7 @@ function serverDiag() {
 window.J3D = { get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
 $('credit').textContent = cab.credit;
 (async function () {
-  try { await loadCabinet(); } catch (e) { location.replace('/tv?look=classic'); return; }
+  try { cabinet = await loadCabinet(); cabinet.visible = look.body !== false; } catch (e) { location.replace('/tv?look=classic'); return; }
   window.J3D_OK = true;
   $('loading').classList.add('hidden');
   if (core.render) { document.body.classList.add('render'); setQualityPick('server'); serveStream(); serverDiag(); }

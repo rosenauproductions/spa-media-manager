@@ -421,7 +421,7 @@ def set_settings(body: dict = Body(...)):
         for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6), ("lift", -0.2, 0.2)):
             if k in lk:
                 out[k] = round(max(lo, min(hi, float(lk[k]))), 3)
-        for k in ("follow", "snow"):
+        for k in ("follow", "snow", "body"):
             if k in lk:
                 out[k] = bool(lk[k])
         if lk.get("quality") in QUALITIES:
