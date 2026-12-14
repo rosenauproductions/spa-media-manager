@@ -26,6 +26,8 @@ const CABINETS = {
   },
 };
 const cab = CABINETS.w412;
+// v2: the vertical wheel changer (like the real one in Chris's photo); v1: the track loop. Switching reloads the page.
+const V2 = (() => { try { return localStorage.getItem('jbLayout') === 'v2'; } catch (e) { return false; } })();
 const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
 const B = cab.box;
 
@@ -564,6 +566,8 @@ function discMaterial(map) {
   return m;
 }
 const discEdge = new THREE.MeshStandardMaterial({ color: 0x34373c, metalness: 0.3, roughness: 0.6, envMapIntensity: 0.3 });
+// the underside of a CD: bare silver that throws a rainbow where the light catches it
+const discData = new THREE.MeshPhysicalMaterial({ color: 0xd9dde3, metalness: 1, roughness: 0.16, iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 900], envMapIntensity: 1.2 });
 // ---------- turntable: in front of the track ----------
 const TT = new THREE.Vector3(mid.x, B.y0, B.zf - 0.085);
 const ON_TT = new THREE.Vector3(TT.x, TT.y + 0.0335, TT.z);
@@ -573,6 +577,7 @@ const PIV = new THREE.Vector3(TT.x, ON_TT.y + 0.004, TT.z - LT);
 const SLOT_Z = PIV.z - RD - 0.006;                      // the pick-up point clears the pivot
 
 function buildTray(albums) {
+  if (V2) return buildWheel(albums);
   if (discs) { tray.remove(discs); discs.geometry.dispose(); discs.material[1].dispose(); }
   tray.clear(); lifted.clear();
   N = albums.length;
@@ -615,13 +620,16 @@ function buildTray(albums) {
   const cells = new Float32Array(slots * 2);
   geo.setAttribute('cell', new THREE.InstancedBufferAttribute(cells, 2).setUsage(THREE.DynamicDrawUsage));
   const cap = discMaterial(atlasTex);
-  discs = new THREE.InstancedMesh(geo, [discEdge, cap, cap], slots);
+  discs = new THREE.InstancedMesh(geo, [discEdge, cap, discData], slots);
   discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   discs.castShadow = true; discs.frustumCulled = false;
   discY = 0.014 + RD;
   layoutTrack();
   tray.add(discs);
-  // album pictures: the brain makes one sheet of them all; until it's ready, fetch them a few at a time
+  loadArt(albums, cell);
+}
+// album pictures: the brain makes one sheet of them all; until it's ready, fetch them a few at a time
+function loadArt(albums, cell) {
   let next = 0, sheetDone = false;
   const sheet = async () => {
     if (sheetDone || atlasCtx !== myCtx) return;
@@ -674,6 +682,7 @@ function setSlot(i, visible) {
   layoutTrack();
 }
 function layoutTrack() {
+  if (V2) return layoutWheel();
   if (!discs) return;
   const cells = discs.geometry.attributes.cell, seen = Math.PI * ARC_R / 2 + (cz - B.zb) + RD;
   let k = 0;
@@ -713,7 +722,8 @@ readerLight.position.set(RD + 0.027, 0.037, 0.02); tt.add(readerLight);
 
 // ---------- the CD in the grabber / the one on the turntable ----------
 const heldGeo = new THREE.CylinderGeometry(RD, RD, THICK, 64, 1);
-const heldMat = [steel.clone(), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0.35 }), new THREE.MeshStandardMaterial({ color: 0xd8dde4, metalness: 1, roughness: 0.12 })];
+const heldMat = [steel.clone(), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0.35 }), null];
+heldMat[2] = new THREE.MeshPhysicalMaterial({ color: 0xd9dde3, metalness: 1, roughness: 0.14, iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 900] });
 const held = new THREE.Mesh(heldGeo, heldMat);
 held.castShadow = true; held.visible = false; inside.add(held);
 const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, THICK * 1.4, 24), new THREE.MeshStandardMaterial({ color: 0xd0d6dc, metalness: 0.9, roughness: 0.2 }));
@@ -873,6 +883,7 @@ function swapTo(albumId) {
   const job = busy.then(async () => {
     if (i < 0 || !discs) return;
     if (onTable === i) { spinning = true; return; }
+    if (V2) { focus(true); if (onTable != null) await wheelPutBack(); await wheelFetch(i, albumId); focus(false); return; }
     focus(true);
     if (onTable != null) { await putBack(); await moveArm({ ...waitPose(i), L: arm.L }, 500); }
     await fetchDisc(i, albumId);
@@ -880,6 +891,165 @@ function swapTo(albumId) {
   });
   busy = job.catch((e) => console.error('swap', e));
   return job;
+}
+
+// ---------- version 2: the vertical wheel ----------
+// Like a real changer: the discs stand on edge round a wheel that turns on a front-to-back axle.
+// The wheel sinks halfway through the floor, so only its top half shows. The grabber lifts the
+// disc at the top straight up out of the wheel, turns it to face you, and sets it on an upright
+// turntable in front. The wheel can hold any number of albums: the part under the floor isn't drawn,
+// so its loop is as long as the library needs.
+const WR = 0.17;                                   // wheel radius to the disc centres
+const WC = new THREE.Vector3(mid.x, B.y0 - 0.015, B.zf - 0.07 - RD - 0.05);   // the axle, just under the floor
+const DTH = 0.0065 / WR;                           // angle between neighbouring discs (a little air between them)
+const TT2 = new THREE.Vector3(mid.x, B.y0 + RD + 0.03, B.zf - 0.06);           // upright turntable, in front
+const TOP = new THREE.Vector3(WC.x, WC.y + WR, WC.z);                         // pick-up point
+const LIFT = 0.082;                                // how high the disc is lifted out of the wheel
+let wheelPos = 0, wheelLoop = 1;
+const wheel = new THREE.Group(); inside.add(wheel);
+const tt2 = new THREE.Group(); inside.add(tt2);
+const v2arm = new THREE.Group(); inside.add(v2arm);
+const Q_WHEEL = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1)));
+const Q_FRONT = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1));   // the disc faces you
+const v2 = { pos: new THREE.Vector3(), q: new THREE.Quaternion(), grip: 1 };
+if (V2) {
+  tray.visible = false; tt.visible = false; mech.visible = false;
+  // the slot in the floor the wheel turns through
+  const slotW = 2 * (WR + RD) + 0.02, slot = new THREE.Mesh(new THREE.PlaneGeometry(slotW, 2 * RD + 0.03), new THREE.MeshBasicMaterial({ color: 0x050506 }));
+  slot.rotation.x = -Math.PI / 2; slot.position.set(WC.x, B.y0 + 0.0008, WC.z); wheel.add(slot);
+  for (const [w, d, x, z] of [[slotW, 0.006, 0, RD + 0.018], [slotW, 0.006, 0, -RD - 0.018], [0.006, 2 * RD + 0.036, slotW / 2, 0], [0.006, 2 * RD + 0.036, -slotW / 2, 0]]) {
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.004, d), steel);   // a chrome rim round the slot
+    edge.position.set(WC.x + x, B.y0 + 0.002, WC.z + z); wheel.add(edge);
+  }
+  // the wheel's chrome rims either side of the discs, and the hub
+  for (const dz of [-RD - 0.006, RD + 0.006]) {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(WR - RD * 0.55, 0.004, 8, 96, Math.PI + 0.3), steel);
+    rim.rotation.z = -0.15; rim.position.set(WC.x, WC.y, WC.z + dz); rim.castShadow = true; wheel.add(rim);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2 * RD + 0.02, 32), darkSteel);
+  hub.rotation.x = Math.PI / 2; hub.position.copy(WC); wheel.add(hub);
+  // upright turntable: a black plinth behind, a steel platter, the spindle pointing at you
+  const back = new THREE.Mesh(new THREE.CylinderGeometry(RD + 0.016, RD + 0.016, 0.02, 48), new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.5, metalness: 0.2 }));
+  back.rotation.x = Math.PI / 2; back.position.z = -0.016; back.castShadow = true; tt2.add(back);
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, TT2.y - B.y0, 0.03), jointMat);
+  leg.position.set(0, -(TT2.y - B.y0) / 2, -0.016); tt2.add(leg);
+  const pl = new THREE.Mesh(new THREE.CylinderGeometry(RD + 0.004, RD + 0.004, 0.006, 48), new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.85 }));   // a black rubber mat
+  pl.rotation.x = Math.PI / 2; pl.position.z = -0.004; tt2.add(pl); tt2.userData.platter = pl;
+  const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.016, 12), steel);
+  sp.rotation.x = Math.PI / 2; sp.position.z = 0.004; tt2.add(sp);
+  tt2.position.copy(TT2);
+  // the grabber: a telescoping arm from a pivot under the turntable, and a C that closes on the disc's edge
+  const pivot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 12), jointMat); v2arm.add(pivot);
+  const rodM = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 1, 12), armMat); rodM.castShadow = true; v2arm.add(rodM);
+  const cl = new THREE.Group(); v2arm.add(cl);
+  const cArc = new THREE.Mesh(new THREE.TorusGeometry(RD + 0.004, 0.0035, 8, 32, 2.4), armMat); cArc.castShadow = true;
+  cArc.rotation.z = -Math.PI / 2 - 1.2; cl.add(cArc);
+  v2arm.userData = { pivot, rodM, cl, cArc, at: new THREE.Vector3(WC.x, B.y0 + 0.02, TT2.z - 0.035) };
+  pivot.position.copy(v2arm.userData.at);
+  v2.pos.copy(TOP).y += LIFT + 0.03; v2.q.copy(Q_FRONT);
+}
+// the whole changer (track or wheel, turntable, arm, the disc in hand) as one piece the owner can size
+// and move inside the cabinet (look.rig: s = size, x/y/z = move), scaled about the middle of the floor
+const rig = new THREE.Group(); inside.add(rig);
+for (const o of [tray, tt, mech, held, wheel, tt2, v2arm]) rig.add(o);
+const RIG_AT = new THREE.Vector3(mid.x, B.y0, (B.zf + B.zb) / 2);
+function placeRig() {
+  const r = look.rig || {}, sc = r.s || 1;
+  rig.scale.setScalar(sc);
+  rig.position.copy(RIG_AT).multiplyScalar(1 - sc).add(_tmp.set(r.x || 0, r.y || 0, r.z || 0));
+}
+function buildWheel(albums) {
+  if (discs) { wheel.remove(discs); discs.geometry.dispose(); discs.material[1].dispose(); }
+  lifted.clear();
+  N = albums.length;
+  if (!N) return;
+  wheelLoop = Math.max(N * DTH, 2 * Math.PI);
+  wheelPos = 0;
+  const cell = makeAtlas(N);
+  const geo = new THREE.CylinderGeometry(RD, RD, THICK, 28, 1);
+  slots = Math.min(N, Math.ceil((Math.PI + 0.6) / DTH) + 4);
+  geo.setAttribute('cell', new THREE.InstancedBufferAttribute(new Float32Array(slots * 2), 2).setUsage(THREE.DynamicDrawUsage));
+  const cap = discMaterial(atlasTex);
+  discs = new THREE.InstancedMesh(geo, [discEdge, cap, discData], slots);
+  discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  discs.castShadow = true; discs.frustumCulled = false;
+  wheel.add(discs);
+  layoutWheel();
+  loadArt(albums, cell);
+}
+const thetaOf = (i) => { let d = (i * DTH - wheelPos) % wheelLoop; d = ((d % wheelLoop) + wheelLoop * 1.5) % wheelLoop - wheelLoop / 2; return Math.PI / 2 + d; };
+const _rq = new THREE.Quaternion(), ZAX = new THREE.Vector3(0, 0, 1);
+function layoutWheel() {
+  if (!discs) return;
+  const cells = discs.geometry.attributes.cell;
+  let k = 0;
+  for (let i = 0; i < N && k < slots; i++) {
+    const th = thetaOf(i);
+    if (th < -0.3 || th > Math.PI + 0.3 || lifted.has(i)) continue;   // under the floor, or out of the wheel
+    _p.set(WC.x + Math.cos(th) * WR, WC.y + Math.sin(th) * WR, WC.z);
+    _q.copy(_rq.setFromAxisAngle(ZAX, th - Math.PI / 2)).multiply(Q_WHEEL);   // on edge, facing along the wheel
+    discs.setMatrixAt(k, _m.compose(_p, _q, _s));
+    cells.setXY(k, i % grid, Math.floor(i / grid));
+    k++;
+  }
+  discs.count = k;
+  discs.instanceMatrix.needsUpdate = true; cells.needsUpdate = true;
+}
+function turnWheelTo(i) {
+  let d = (i * DTH - wheelPos) % wheelLoop; d = ((d % wheelLoop) + wheelLoop * 1.5) % wheelLoop - wheelLoop / 2;
+  const from = wheelPos, ms = 500 + Math.min(2800, Math.abs(d) / DTH * 25);
+  return tween(ms, (k) => { wheelPos = from + d * k; layoutWheel(); });
+}
+// the disc's path: in the wheel → lifted out → turned to face you and brought forward → on the turntable
+function discAt(k, out, q) {   // k: 0 in the wheel … 1 on the turntable
+  const up = TOP.clone().setY(TOP.y + LIFT), front = new THREE.Vector3(TT2.x, up.y, TT2.z + 0.004);
+  if (k < 0.3) { const t = ease(k / 0.3); out.lerpVectors(TOP, up, t); q.copy(Q_WHEEL); return; }
+  if (k < 0.7) { const t = ease((k - 0.3) / 0.4); out.lerpVectors(up, front, t); out.y += Math.sin(Math.PI * t) * 0.012; q.slerpQuaternions(Q_WHEEL, Q_FRONT, t); return; }
+  const t = ease((k - 0.7) / 0.3); out.lerpVectors(front, new THREE.Vector3(TT2.x, TT2.y, TT2.z + 0.004), t); q.copy(Q_FRONT);
+}
+function moveDisc(k0, k1, ms) { return tween(ms, (k) => { discAt(k0 + (k1 - k0) * k, v2.pos, v2.q); }); }
+const v2grip = (v) => { const f = v2.grip; return tween(200, (k) => { v2.grip = f + (v - f) * k; }); };
+async function wheelFetch(i, albumId) {
+  spinning = false;
+  await Promise.all([turnWheelTo(i), tween(500, (k) => { v2.pos.lerp(TOP.clone().setY(TOP.y + 0.0001), k); v2.q.slerp(Q_WHEEL, k); })]);
+  discAt(0, v2.pos, v2.q);
+  await v2grip(0);
+  lifted.add(i); layoutWheel(); setHeldArt(albumId); held.visible = true; carrying = true;
+  await moveDisc(0, 1, 2200);
+  carrying = false; onTable = i; spinning = true;
+  await v2grip(1);
+}
+async function wheelPutBack() {
+  const i = onTable;
+  if (i == null) return;
+  spinning = false; carrying = true;
+  await v2grip(0);
+  await moveDisc(1, 0, 1800);
+  await v2grip(1);
+  carrying = false; held.visible = false; lifted.delete(i); layoutWheel(); onTable = null;
+}
+const _sq = new THREE.Quaternion(), _e = new THREE.Vector3(), _tmp = new THREE.Vector3();
+function wheelTick(dt) {
+  if (spinning && held.visible) spinAngle += dt * 8;
+  const pl = tt2.userData.platter;
+  if (pl) pl.rotation.y = spinning ? spinAngle : pl.rotation.y;
+  if (held.visible) {
+    held.position.copy(v2.pos);
+    held.quaternion.copy(v2.q);
+    if (spinning) held.quaternion.multiply(_sq.setFromAxisAngle(UP, spinAngle));
+  }
+  // the arm reaches from its pivot to the disc's nearest edge; the C wraps that edge
+  const u = v2arm.userData; if (!u.rodM) return;
+  _e.copy(u.at).sub(v2.pos);
+  const n = new THREE.Vector3(0, 1, 0).applyQuaternion(v2.q);   // disc axis
+  _e.addScaledVector(n, -_e.dot(n)).normalize();                // toward the pivot, in the disc's plane
+  const edge = _tmp.copy(v2.pos).addScaledVector(_e, RD + 0.004);
+  place(u.rodM, u.at, edge);
+  u.cl.position.copy(v2.pos);
+  const xa = _e.clone().negate(), za = n, ya = new THREE.Vector3().crossVectors(za, xa);
+  u.cl.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xa, ya, za));
+  u.cArc.rotation.z = Math.PI - 1.2 + (1 - v2.grip) * 0;   // the arc centred on the pivot side
+  u.cArc.scale.setScalar(1 + v2.grip * 0.06);              // open a little wider when not holding
 }
 
 // ---------- camera: stays put; moves closer while the arm works only if the owner turns that on ----------
@@ -894,7 +1064,10 @@ function applyLook(l) {
   setLights(l.lights);
   applyLighting();
   setSnow(!!l.snow);
+  placeRig();
   setQualityPick(l.quality || 'auto');
+  const want = l.changer === 'v2';   // a different changer: start over with it
+  if (want !== V2) { try { localStorage.setItem('jbLayout', want ? 'v2' : 'v1'); } catch (e) { /* private */ } location.reload(); return; }
   placePlates();
 }
 const t0 = performance.now();
@@ -1143,12 +1316,12 @@ function frame(now) {
   if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
   runTweens(now);
   const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
-  if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
+  if (V2) wheelTick(dt);
+  else if (spinning && held.visible) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
   if (fxTick) fxTick(now / 1000, dt);
   snowTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
-  poseArm();
-  if (carrying) heldFollow();
+  if (!V2) { poseArm(); if (carrying) heldFollow(); }
   placeCamera(now, dt);
   placeCards();
   if (core.render) { blackCards(portalOn() || overlayCards()); book.visible = cardsOn; serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
@@ -1495,7 +1668,7 @@ function showOverlayCards() {
 }
 
 // ---------- go ----------
-window.J3D = { get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
+window.J3D = { scene, v2arm, wheel, tt2, inside, get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
 $('credit').textContent = cab.credit;
 (async function () {
   try { cabinet = await loadCabinet(); cabinet.visible = look.body !== false; } catch (e) { location.replace('/tv?look=classic'); return; }

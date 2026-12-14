@@ -60,65 +60,18 @@
       <button id="pin-go" class="primary">Unlock</button>
     </div>
     <div id="owner" class="hidden">
+      <div class="otabs"><button data-o="play" class="on">Play</button><button data-o="music">Music</button><button data-o="scene">Scene</button><button data-o="view">Screen</button><button data-o="tv">TV &amp; server</button></div>
+      <div class="otab" data-otab="play">
       <div class="row"><button id="c-pause" class="ghost">Pause</button><button id="c-play" class="ghost">Play</button><button id="c-skip" class="ghost">Skip</button></div>
+      <h2>Session timer</h2>
+      <div class="row"><button class="ghost sess" data-m="30">30 min</button><button class="ghost sess" data-m="60">60 min</button><button class="ghost sess" data-m="90">90 min</button><button id="sess-stop" class="ghost">End</button></div>
+      <p id="sess-state" class="small dim"></p>
       <h2>Selection cards</h2>
       <label class="check"><input id="cards-on" type="checkbox"> Card mode (flip pages on the jukebox, pick by page + number)</label>
       <label class="field">Cards show<select id="cat"></select></label>
       <button id="cards-save" class="primary">Save</button>
-      <h2>TV look</h2>
-      <label class="field">Lights inside<select id="lk-lights"><option value="bubbler">Bubble tubes (color wheel)</option><option value="christmas">Christmas (lights, tree, train)</option><option value="neon">Neon</option><option value="classic">Classic warm</option><option value="dim">Dim</option></select></label>
-      <label class="field">Look down from above <span id="lk-tilt-v" class="dim"></span><input id="lk-tilt" type="range" min="0" max="40" step="1"></label>
-      <label class="field">Look from the side <span id="lk-side-v" class="dim"></span><input id="lk-side" type="range" min="-35" max="35" step="1"></label>
-      <label class="field">Move up / down <span id="lk-lift-v" class="dim"></span><input id="lk-lift" type="range" min="-0.2" max="0.2" step="0.005"></label>
-      <label class="field">Zoom <span id="lk-zoom-v" class="dim"></span><input id="lk-zoom" type="range" min="0.6" max="1.6" step="0.05"></label>
-      <label class="field">Picture quality<select id="lk-quality"><option value="auto">Auto (lowers itself if the TV is slow)</option><option value="high">High</option><option value="medium">Medium</option><option value="game">Game mode (simple lighting, much faster on old TVs)</option><option value="low">Low</option><option value="still">Still (for very slow TVs: redraws only when something moves)</option></select></label>
-      <label class="check"><input id="lk-stream" type="checkbox"> Draw the 3D on the media server and send it to the TV as video (for slow TVs)</label>
-      <label class="check"><input id="lk-fast" type="checkbox"> Draw it on the NVIDIA card (untick for the built-in Intel graphics)</label>
-      <label>Picture sent to the TV <select id="lk-size"><option value="1280x720">720p</option><option value="1920x1080">1080p (sharper, needs good wifi)</option></select></label>
-      <label class="check"><input id="lk-portal" type="checkbox"> Send only the window as video (the TV draws the cards and shows a still of the cabinet front)</label>
-      <div id="stream-state" class="small dim"></div>
-      <h3>Lighting</h3>
-      <label class="field">Overall brightness <span id="li-bright-v" class="dim"></span><input id="li-bright" class="li" data-k="bright" type="range" min="0.3" max="2.5" step="0.05"></label>
-      <label class="field">Room light (outside the window) <span id="li-room-v" class="dim"></span><input id="li-room" class="li" data-k="room" type="range" min="0" max="3" step="0.05"></label>
-      <label class="field">Lamp inside the cabinet <span id="li-lamp-v" class="dim"></span><input id="li-lamp" class="li" data-k="lamp" type="range" min="0" max="3" step="0.05"></label>
-      <label class="field">Coloured light from the tubes <span id="li-color-v" class="dim"></span><input id="li-color" class="li" data-k="color" type="range" min="0" max="3" step="0.05"></label>
-      <label class="field">Glow around lights (media server only) <span id="li-glow-v" class="dim"></span><input id="li-glow" class="li" data-k="glow" type="range" min="0" max="4" step="0.1"></label>
-      <label class="field">Colour change speed <span id="li-speed-v" class="dim"></span><input id="li-speed" class="li" data-k="speed" type="range" min="0" max="5" step="0.1"></label>
-      <div class="row"><button class="ghost" id="li-reset">Lighting as made</button></div>
-      <h3>Selection cards</h3>
-      <label class="check"><input id="ov-on" type="checkbox"> Show the cards as a flat overlay the TV tilts (sharper, faster) instead of on the 3D cabinet</label>
-      <label class="field">Tilt back <span id="ov-tilt-v" class="dim"></span><input id="ov-tilt" type="range" min="-60" max="60" step="1"></label>
-      <label class="field">Turn sideways <span id="ov-turn-v" class="dim"></span><input id="ov-turn" type="range" min="-60" max="60" step="1"></label>
-      <label class="field">3D depth (smaller = stronger) <span id="ov-depth-v" class="dim"></span><input id="ov-depth" type="range" min="200" max="3000" step="50"></label>
-      <h3>Bubble tubes</h3>
-      <label class="field">Tube thickness <span id="tb-size-v" class="dim"></span><input id="tb-size" class="tb" data-k="size" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
-      <label class="field">In from the sides <span id="tb-inset-v" class="dim"></span><input id="tb-inset" class="tb" data-k="inset" data-d="0.04" type="range" min="0" max="0.12" step="0.002"></label>
-      <label class="field">Bottom height <span id="tb-low-v" class="dim"></span><input id="tb-low" class="tb" data-k="low" data-d="0" type="range" min="-0.1" max="0.15" step="0.005"></label>
-      <label class="field">How far back through the case <span id="tb-back-v" class="dim"></span><input id="tb-back" class="tb" data-k="back" data-d="1" type="range" min="0" max="1" step="0.05"></label>
-      <label class="field">Lean of the sides <span id="tb-lean-v" class="dim"></span><input id="tb-lean" class="tb" data-k="lean" data-d="0" type="range" min="-20" max="20" step="1"></label>
-      <label class="field">Number of bubbles <span id="tb-bubbles-v" class="dim"></span><input id="tb-bubbles" class="tb" data-k="bubbles" data-d="34" type="range" min="0" max="150" step="1"></label>
-      <label class="field">Bubble size <span id="tb-bsize-v" class="dim"></span><input id="tb-bsize" class="tb" data-k="bsize" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
-      <label class="field">Bubble speed <span id="tb-bspeed-v" class="dim"></span><input id="tb-bspeed" class="tb" data-k="bspeed" data-d="1" type="range" min="0.2" max="4" step="0.05"></label>
-      <div class="row"><button class="ghost" id="tb-reset">Tubes as made</button></div>
-      <h3>Move things on the TV</h3>
-      <p class="small dim">Drag the boxes on this little TV screen. Tap one, then use the sliders for fine moves and size.</p>
-      <div id="pl-screen"></div>
-      <label class="field">What to move<select id="pl-item"><option value="cards">Selection cards</option><option value="now">Now playing</option><option value="next">Up next</option><option value="join">Pick from your phone (QR)</option><option value="window">The 3D window (from the media server)</option><option value="front">The cabinet front picture</option></select></label>
-      <label class="field">Left / right <span id="pl-x-v" class="dim"></span><input id="pl-x" type="range" min="-100" max="100" step="0.5"></label>
-      <label class="field">Up / down <span id="pl-y-v" class="dim"></span><input id="pl-y" type="range" min="-100" max="100" step="0.5"></label>
-      <label class="field">Size <span id="pl-s-v" class="dim"></span><input id="pl-s" type="range" min="0.4" max="2.5" step="0.05"></label>
-      <div class="row"><button class="ghost" id="pl-reset">Put it back</button></div>
-      <label class="check"><input id="lk-snow" type="checkbox"> Falling snow</label>
-      <label class="check"><input id="lk-body" type="checkbox"> Show the jukebox cabinet (untick to see if it slows the TV down)</label>
-      <label class="check"><input id="lk-follow" type="checkbox"> Move in close while the arm works (camera motion)</label>
-      <div class="row"><button class="ghost lk-pre" data-t="0" data-s="0" data-z="1">Front</button><button class="ghost lk-pre" data-t="10" data-s="0" data-z="1">Slightly above</button><button class="ghost lk-pre" data-t="22" data-s="18" data-z="1.15">Corner</button></div>
-      <h2>Session timer</h2>
-      <div class="row"><button class="ghost sess" data-m="30">30 min</button><button class="ghost sess" data-m="60">60 min</button><button class="ghost sess" data-m="90">90 min</button><button id="sess-stop" class="ghost">End</button></div>
-      <p id="sess-state" class="small dim"></p>
-      <h2>TVs</h2>
-      <label class="field">Code shown on the TV<input id="pair-code" inputmode="numeric" maxlength="4"></label>
-      <button id="pair-go" class="primary">Add this TV</button>
-      <div id="screens" class="small dim"></div>
+      </div>
+      <div class="otab" data-otab="music">
       <h2>Music source</h2>
       <label class="field">Source<select id="s-kind"><option value="jellyfin">Jellyfin</option><option value="smb">Network share (Windows PC / NAS)</option><option value="gdrive">Google Drive folder</option><option value="kodi">Kodi</option><option value="tv">Music on the TV itself or a USB stick in it</option><option value="folder">Folder or USB drive on the brain's computer</option><option value="demo">Demo library (made-up albums)</option></select></label>
       <div id="jf-fields">
@@ -158,6 +111,75 @@
       <label class="field">Station<select id="r-station"></select></label>
       <label class="field">Stations, one per line: name | stream address<textarea id="r-list" rows="4" placeholder="KEXP | https://kexp.streamguys1.com/kexp160.aac"></textarea></label>
       <button id="r-save" class="primary">Save radio</button>
+      </div>
+      <div class="otab" data-otab="scene">
+      <h2>Scene</h2>
+      <label class="field">Lights inside<select id="lk-lights"><option value="bubbler">Bubble tubes (color wheel)</option><option value="christmas">Christmas (lights, tree, train)</option><option value="neon">Neon</option><option value="classic">Classic warm</option><option value="dim">Dim</option></select></label>
+      <label class="check"><input id="lk-snow" type="checkbox"> Falling snow</label>
+      <label class="field">Disc changer<select id="lk-changer"><option value="v1">Track loop (version 1)</option><option value="v2">Upright wheel through the floor (version 2)</option></select></label>
+      <h3>Changer size and place</h3>
+      <p class="small dim">The whole changer (discs, turntable and arm) as one piece inside the cabinet.</p>
+      <label class="field">Size <span id="rg-s-v" class="dim"></span><input id="rg-s" class="rg" data-k="s" data-d="1" type="range" min="0.4" max="1.6" step="0.01"></label>
+      <label class="field">Left / right <span id="rg-x-v" class="dim"></span><input id="rg-x" class="rg" data-k="x" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
+      <label class="field">Up / down <span id="rg-y-v" class="dim"></span><input id="rg-y" class="rg" data-k="y" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
+      <label class="field">Forward / back <span id="rg-z-v" class="dim"></span><input id="rg-z" class="rg" data-k="z" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
+      <div class="row"><button class="ghost" id="rg-reset">Changer as made</button></div>
+      <h3>Lighting</h3>
+      <label class="field">Overall brightness <span id="li-bright-v" class="dim"></span><input id="li-bright" class="li" data-k="bright" type="range" min="0.3" max="2.5" step="0.05"></label>
+      <label class="field">Room light (outside the window) <span id="li-room-v" class="dim"></span><input id="li-room" class="li" data-k="room" type="range" min="0" max="3" step="0.05"></label>
+      <label class="field">Lamp inside the cabinet <span id="li-lamp-v" class="dim"></span><input id="li-lamp" class="li" data-k="lamp" type="range" min="0" max="3" step="0.05"></label>
+      <label class="field">Coloured light from the tubes <span id="li-color-v" class="dim"></span><input id="li-color" class="li" data-k="color" type="range" min="0" max="3" step="0.05"></label>
+      <label class="field">Glow around lights (media server only) <span id="li-glow-v" class="dim"></span><input id="li-glow" class="li" data-k="glow" type="range" min="0" max="4" step="0.1"></label>
+      <label class="field">Colour change speed <span id="li-speed-v" class="dim"></span><input id="li-speed" class="li" data-k="speed" type="range" min="0" max="5" step="0.1"></label>
+      <div class="row"><button class="ghost" id="li-reset">Lighting as made</button></div>
+      <h3>Bubble tubes</h3>
+      <label class="field">Tube thickness <span id="tb-size-v" class="dim"></span><input id="tb-size" class="tb" data-k="size" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
+      <label class="field">In from the sides <span id="tb-inset-v" class="dim"></span><input id="tb-inset" class="tb" data-k="inset" data-d="0.04" type="range" min="0" max="0.12" step="0.002"></label>
+      <label class="field">Bottom height <span id="tb-low-v" class="dim"></span><input id="tb-low" class="tb" data-k="low" data-d="0" type="range" min="-0.1" max="0.15" step="0.005"></label>
+      <label class="field">How far back through the case <span id="tb-back-v" class="dim"></span><input id="tb-back" class="tb" data-k="back" data-d="1" type="range" min="0" max="1" step="0.05"></label>
+      <label class="field">Lean of the sides <span id="tb-lean-v" class="dim"></span><input id="tb-lean" class="tb" data-k="lean" data-d="0" type="range" min="-20" max="20" step="1"></label>
+      <label class="field">Number of bubbles <span id="tb-bubbles-v" class="dim"></span><input id="tb-bubbles" class="tb" data-k="bubbles" data-d="34" type="range" min="0" max="150" step="1"></label>
+      <label class="field">Bubble size <span id="tb-bsize-v" class="dim"></span><input id="tb-bsize" class="tb" data-k="bsize" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
+      <label class="field">Bubble speed <span id="tb-bspeed-v" class="dim"></span><input id="tb-bspeed" class="tb" data-k="bspeed" data-d="1" type="range" min="0.2" max="4" step="0.05"></label>
+      <div class="row"><button class="ghost" id="tb-reset">Tubes as made</button></div>
+      <label class="check"><input id="lk-body" type="checkbox"> Show the jukebox cabinet (untick to see if it slows the TV down)</label>
+      </div>
+      <div class="otab" data-otab="view">
+      <h2>Camera</h2>
+      <label class="field">Look down from above <span id="lk-tilt-v" class="dim"></span><input id="lk-tilt" type="range" min="0" max="40" step="1"></label>
+      <label class="field">Look from the side <span id="lk-side-v" class="dim"></span><input id="lk-side" type="range" min="-35" max="35" step="1"></label>
+      <label class="field">Move up / down <span id="lk-lift-v" class="dim"></span><input id="lk-lift" type="range" min="-0.2" max="0.2" step="0.005"></label>
+      <label class="field">Zoom <span id="lk-zoom-v" class="dim"></span><input id="lk-zoom" type="range" min="0.6" max="1.6" step="0.05"></label>
+      <div class="row"><button class="ghost lk-pre" data-t="0" data-s="0" data-z="1">Front</button><button class="ghost lk-pre" data-t="10" data-s="0" data-z="1">Slightly above</button><button class="ghost lk-pre" data-t="22" data-s="18" data-z="1.15">Corner</button></div>
+      <label class="check"><input id="lk-follow" type="checkbox"> Move in close while the arm works (camera motion)</label>
+      <h3>Selection cards</h3>
+      <label class="check"><input id="ov-on" type="checkbox"> Show the cards as a flat overlay the TV tilts (sharper, faster) instead of on the 3D cabinet</label>
+      <label class="field">Tilt back <span id="ov-tilt-v" class="dim"></span><input id="ov-tilt" type="range" min="-60" max="60" step="1"></label>
+      <label class="field">Turn sideways <span id="ov-turn-v" class="dim"></span><input id="ov-turn" type="range" min="-60" max="60" step="1"></label>
+      <label class="field">3D depth (smaller = stronger) <span id="ov-depth-v" class="dim"></span><input id="ov-depth" type="range" min="200" max="3000" step="50"></label>
+      <h3>Move things on the TV</h3>
+      <p class="small dim">Drag the boxes on this little TV screen. Tap one, then use the sliders for fine moves and size.</p>
+      <div id="pl-screen"></div>
+      <label class="field">What to move<select id="pl-item"><option value="cards">Selection cards</option><option value="now">Now playing</option><option value="next">Up next</option><option value="join">Pick from your phone (QR)</option><option value="window">The 3D window (from the media server)</option><option value="front">The cabinet front picture</option></select></label>
+      <label class="field">Left / right <span id="pl-x-v" class="dim"></span><input id="pl-x" type="range" min="-100" max="100" step="0.5"></label>
+      <label class="field">Up / down <span id="pl-y-v" class="dim"></span><input id="pl-y" type="range" min="-100" max="100" step="0.5"></label>
+      <label class="field">Size <span id="pl-s-v" class="dim"></span><input id="pl-s" type="range" min="0.4" max="2.5" step="0.05"></label>
+      <div class="row"><button class="ghost" id="pl-reset">Put it back</button></div>
+      </div>
+      <div class="otab" data-otab="tv">
+      <h2>Picture</h2>
+      <label class="field">Picture quality<select id="lk-quality"><option value="auto">Auto (lowers itself if the TV is slow)</option><option value="high">High</option><option value="medium">Medium</option><option value="game">Game mode (simple lighting, much faster on old TVs)</option><option value="low">Low</option><option value="still">Still (for very slow TVs: redraws only when something moves)</option></select></label>
+      <h3>Draw on the media server</h3>
+      <label class="check"><input id="lk-stream" type="checkbox"> Draw the 3D on the media server and send it to the TV as video (for slow TVs)</label>
+      <label class="check"><input id="lk-fast" type="checkbox"> Draw it on the NVIDIA card (untick for the built-in Intel graphics)</label>
+      <label>Picture sent to the TV <select id="lk-size"><option value="1280x720">720p</option><option value="1920x1080">1080p (sharper, needs good wifi)</option></select></label>
+      <label class="check"><input id="lk-portal" type="checkbox"> Send only the window as video (the TV draws the cards and shows a still of the cabinet front)</label>
+      <div id="stream-state" class="small dim"></div>
+      <h2>TVs</h2>
+      <label class="field">Code shown on the TV<input id="pair-code" inputmode="numeric" maxlength="4"></label>
+      <button id="pair-go" class="primary">Add this TV</button>
+      <div id="screens" class="small dim"></div>
+      </div>
       <p><button id="logout" class="linkish">Lock owner settings</button></p>
       <p class="small dim">3D models: “Wurlitzer Jukebox 412” by Osho (sketchfab.com/Crysis007-94), CC BY 4.0 · “Stylized Christmas Pack” by WillowBoxArt (sketchfab.com/willowboxart), CC BY 4.0</p>
     </div>

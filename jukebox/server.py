@@ -431,6 +431,12 @@ def set_settings(body: dict = Body(...)):
         for k in ("follow", "snow", "body", "portal"):
             if k in lk:
                 out[k] = bool(lk[k])
+        if isinstance(lk.get("rig"), dict):   # size and place of the whole changer
+            rg = lk["rig"]
+            out["rig"] = {"s": round(max(0.4, min(1.6, float(rg.get("s", 1)))), 3),
+                          **{k: round(max(-0.3, min(0.3, float(rg.get(k, 0)))), 3) for k in ("x", "y", "z")}}
+        if lk.get("changer") in ("v1", "v2"):   # track loop, or the vertical wheel
+            out["changer"] = lk["changer"]
         if lk.get("quality") in QUALITIES:
             out["quality"] = lk["quality"]
         if "stream" in lk:
