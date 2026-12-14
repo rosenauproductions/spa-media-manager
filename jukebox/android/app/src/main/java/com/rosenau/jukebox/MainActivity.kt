@@ -180,7 +180,7 @@ class MainActivity : Activity() {
                 } else {
                     // Let the page close its album panel first; leave the app only if it didn't.
                     web.evaluateJavascript("(window.jukeboxBack && window.jukeboxBack()) ? 'y' : 'n'") { r ->
-                        if (r?.contains("y") != true) moveTaskToBack(true)
+                        if (r?.contains("y") != true) finish()   // leaving the app stops the music
                     }
                 }
             }
@@ -198,6 +198,16 @@ class MainActivity : Activity() {
         super.onResume()
         immersive()
         web.onResume()
+    }
+
+    // Home (or anything else covering the app) stops the jukebox: the music shouldn't keep playing
+    // behind other apps. Opening it again starts fresh, which also picks up any update.
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            web.evaluateJavascript("document.querySelectorAll('audio').forEach(function(a){a.pause()})", null)
+            finish()
+        }
     }
 
     override fun onDestroy() {
