@@ -162,10 +162,13 @@ function gpuName() {
 
 // the media server draws at a fixed video size, whatever its hidden window measures
 const RENDER_SIZE = (new URLSearchParams(location.search).get('size') || '').match(/^(\d{3,4})x(\d{3,4})$/);
+function outputSize() { return RENDER_SIZE ? [+RENDER_SIZE[1], +RENDER_SIZE[2]] : [1280, 720]; }
+let serverSS = 1, hq = null;   // the media server draws bigger than it sends (smooth edges); see "server picture"
 function resize() {
   let w = innerWidth, h = innerHeight;
-  if (RENDER_SIZE) { w = +RENDER_SIZE[1]; h = +RENDER_SIZE[2]; renderer.setPixelRatio(1); }
+  if (core.render) { [w, h] = outputSize(); renderer.setPixelRatio(serverSS); }
   renderer.setSize(w, h, false);
+  if (hq) { hq.composer.setPixelRatio(serverSS); hq.composer.setSize(w, h); }
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -480,7 +483,7 @@ applyQuality();
 // again, so the loop holds as many discs as the library has (hundreds). It moves to bring a disc
 // to the pick-up point at the front.
 const RD = 0.06;                       // CD radius
-const THICK = 0.003;
+const THICK = 0.0015;   // a real CD is 1.2 mm
 const GAP = 0.0062;                    // centre to centre along the track
 const ARC_R = 0.17;                    // the half circle inside the cabinet
 const tray = new THREE.Group();
@@ -855,6 +858,7 @@ function applyLook(l) {
   setLights(l.lights);
   setSnow(!!l.snow);
   setQualityPick(l.quality || 'auto');
+  placePlates();
 }
 const t0 = performance.now();
 let intro = 1;   // no fly-in at start
@@ -944,7 +948,20 @@ function clip(g, text, w) {
   while (text.length > 1 && g.measureText(text + '…').width > w) text = text.slice(0, -1);
   return text + '…';
 }
-function paint(target, win, sel) { drawCard(target.c.getContext('2d'), win, sel); target.t.needsUpdate = true; }
+let cardsDirty = true, cardsAt = 0;
+function paint(target, win, sel) { drawCard(target.c.getContext('2d'), win, sel); target.t.needsUpdate = true; cardsDirty = true; }
+// the owner can nudge the cards (look.place.cards: x, y in % of the screen, s = size), here in 3D so it works everywhere
+const STRIP_MID = new THREE.Vector3((ST.x0 + ST.x1) / 2, (ST.y0 + ST.y1) / 2, ST.z((ST.y0 + ST.y1) / 2));
+const _r = new THREE.Vector3(), _u = new THREE.Vector3();
+function placeCards() {
+  camera.updateMatrixWorld();
+  const p = (look.place && look.place.cards) || {}, sc = p.s || 1;
+  const dist = camera.position.distanceTo(STRIP_MID), viewH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  _r.setFromMatrixColumn(camera.matrixWorld, 0); _u.setFromMatrixColumn(camera.matrixWorld, 1);
+  book.scale.setScalar(sc);
+  book.position.copy(STRIP_MID).multiplyScalar(1 - sc)
+    .addScaledVector(_r, (p.x || 0) / 100 * viewH * camera.aspect).addScaledVector(_u, -(p.y || 0) / 100 * viewH);
+}
 let flipping = false;
 async function showSelection(sel, dir) {
   const old = selection;
@@ -1063,7 +1080,16 @@ let lastDraw = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) return;
-  if (streamShown) { runTweens(now); if (now - lastDraw > 1000) { lastDraw = now; watchSpeed(now); } return; }   // the media server draws; this TV only keeps time
+  if (streamShown) {   // the media server draws; this TV keeps time and, around its window, draws the cards itself
+    runTweens(now);
+    if (now - lastDraw > 1000) { lastDraw = now; watchSpeed(now); pollBackdrop(); }
+    if (portalShown()) {
+      const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
+      placeVideo();
+      if (flipping || cardsDirty || now - cardsAt > 500) { cardsDirty = false; cardsAt = now; placeCamera(now, dt); placeCards(); renderer.render(book, camera); }
+    }
+    return;
+  }
   const q = QUALITY[quality], busy = tweens.size > 0 || flipping || Math.abs(camFocusTarget - camFocus) > 0.002;
   const cap = q.idle && !busy ? q.idle : q.fps;
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
@@ -1080,7 +1106,10 @@ function frame(now) {
   poseArm();
   if (carrying) heldFollow();
   placeCamera(now, dt);
-  renderer.render(scene, camera);
+  placeCards();
+  if (core.render) book.visible = cardsOn && !portalOn();   // a TV getting only the window draws its own cards
+  if (hq) hq.render(); else renderer.render(scene, camera);
+  if (core.render) { copyOut(); serverLevel(now); }
 }
 
 // ---------- 3D drawn on the media server, sent here as video (jukebox/stream.py) ----------
@@ -1183,7 +1212,7 @@ async function serveStream() {
 async function answerViewer(o) {
   const pc = new RTCPeerConnection({ iceServers: [] });
   await pc.setRemoteDescription({ type: 'offer', sdp: o.sdp });
-  const ms = canvas.captureStream(30);
+  const ms = out.c.captureStream(30);
   ms.getVideoTracks().forEach((t) => { t.contentHint = 'motion'; pc.addTrack(t, ms); });   // keep it moving smoothly
   await pc.setLocalDescription(await pc.createAnswer());
   await iceDone(pc);
@@ -1204,8 +1233,142 @@ async function answerViewer(o) {
 function serverDiag() {
   setInterval(() => {
     const d = core.diag || {};
-    core.post('/api/stream/diag', { diag: { fps: d.fps, gpu: d.gpu, size: d.size, viewers: viewers.size } }).catch(() => {});
+    core.post('/api/stream/diag', { diag: { fps: d.fps, gpu: d.gpu, size: `${out.c.width}x${out.c.height}` + (portalOn() ? ' (window only)' : ''), viewers: viewers.size, detail: LEVELS[hqLevel].name + (hq ? '' : ' (no glow: add-on failed)') } }).catch(() => {});
   }, 3000);
+}
+
+// ---------- the media server's picture: drawn bigger and shrunk (smooth edges), sharper textures and shadows,
+// a soft glow on the lights. If it can't keep 30 frames a second it steps down a level by itself.
+const LEVELS = [{ ss: 1.5, bloom: true, name: 'extra sharp, glow' }, { ss: 1.25, bloom: true, name: 'sharp, glow' },
+  { ss: 1, bloom: true, name: 'glow' }, { ss: 1, bloom: false, name: 'plain' }];
+let hqLevel = 0, hqSince = 0;
+async function setupServerPicture() {
+  try {
+    const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+      import('three/addons/postprocessing/EffectComposer.js'), import('three/addons/postprocessing/RenderPass.js'),
+      import('three/addons/postprocessing/UnrealBloomPass.js'), import('three/addons/postprocessing/OutputPass.js')]);
+    const rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 4 });   // 4x smoothing on edges too
+    const composer = new EffectComposer(renderer, rt);
+    const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.15, 0.35, 1.0);
+    composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(new OutputPass());
+    hq = { composer, bloom, render() { composer.render(); } };
+  } catch (e) { console.error('server picture', e); }
+  lamp.shadow.mapSize.set(2048, 2048); if (lamp.shadow.map) { lamp.shadow.map.dispose(); lamp.shadow.map = null; }
+  sharpenTextures();
+  setLevel(0);
+}
+function sharpenTextures() {
+  const max = renderer.capabilities.getMaxAnisotropy();
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'].forEach((k) => {
+      const t = m && m[k];
+      if (t && t.anisotropy < max) { t.anisotropy = max; t.needsUpdate = true; }
+    }));
+  });
+}
+function setLevel(n) {
+  hqLevel = n; hqSince = performance.now();
+  const L = LEVELS[n];
+  serverSS = L.ss;
+  if (hq) hq.bloom.enabled = L.bloom;
+  resize();
+}
+function serverLevel(now) {
+  if (now - hqSince > 10000 && fpsWatch.fps && fpsWatch.fps < 26 && hqLevel < LEVELS.length - 1) setLevel(hqLevel + 1);
+  if (now - hqSince > 60000 && hqLevel && fpsWatch.fps >= 30 && now - lastStepUp > 300000) { lastStepUp = now; setLevel(hqLevel - 1); }  // try better again now and then
+}
+let lastStepUp = 0;
+
+// ---------- only the window travels as video; the cabinet front is a still picture with a hole for it ----------
+const PAD = { x: 0.01, top: 0.03, bottom: 0.012 };   // the lit arches around the glass belong to the window
+function portalOn() { return !look.follow && !look.sway && look.portal !== false; }   // a still camera, or it can't line up
+const _pv = new THREE.Vector3();
+function portalRect(w, h) {   // where the window lands in a w x h picture, in whole pixels (multiples of 8)
+  camera.updateMatrixWorld();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of [[B.x0 - PAD.x, B.y0 - PAD.bottom], [B.x1 + PAD.x, B.y0 - PAD.bottom], [B.x0 - PAD.x, B.y1 + PAD.top], [B.x1 + PAD.x, B.y1 + PAD.top]]) {
+    _pv.set(x, y, B.zf).project(camera);
+    const px = (_pv.x + 1) / 2 * w, py = (1 - _pv.y) / 2 * h;
+    x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+  }
+  x0 = Math.max(0, Math.floor(x0 / 8) * 8); y0 = Math.max(0, Math.floor(y0 / 8) * 8);
+  x1 = Math.min(w, Math.ceil(x1 / 8) * 8); y1 = Math.min(h, Math.ceil(y1 / 8) * 8);
+  return { x: x0, y: y0, w: Math.max(16, x1 - x0), h: Math.max(16, y1 - y0) };
+}
+const FEATHER = 10;   // the hole's edge fades over this many pixels, so the seam doesn't show
+// media server side: the picture that's sent (the window only, or everything) and the cabinet still
+const out = { c: document.createElement('canvas'), rect: null };
+out.c.width = 16; out.c.height = 16;
+out.g = out.c.getContext('2d', { alpha: false });
+let backdropDue = 0;
+function copyOut() {
+  const [w, h] = outputSize(), r = portalOn() ? portalRect(w, h) : { x: 0, y: 0, w, h };
+  if (out.c.width !== r.w || out.c.height !== r.h) { out.c.width = r.w; out.c.height = r.h; }
+  const k = canvas.width / w;
+  out.g.imageSmoothingEnabled = true; out.g.imageSmoothingQuality = 'high';
+  out.g.drawImage(canvas, r.x * k, r.y * k, r.w * k, r.h * k, 0, 0, r.w, r.h);
+  const now = performance.now();
+  if (!out.rect || ['x', 'y', 'w', 'h'].some((q) => out.rect[q] !== r[q])) { out.rect = r; backdropDue = now + 800; }
+  if (backdropDue && now > backdropDue && portalOn()) { backdropDue = now + 60000; sendBackdrop(w, h, r, k); }
+}
+function sendBackdrop(w, h, r, k) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, w, h);
+  // cut the hole, its edges fading out so the window video blends in under them
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < FEATHER; i++) {
+    g.fillStyle = `rgba(0,0,0,${(i + 1) / FEATHER})`;
+    g.fillRect(r.x + i + 2, r.y + i + 2, r.w - 2 * (i + 2), r.h - 2 * (i + 2));
+  }
+  c.toBlob((blob) => {
+    if (!blob) return;
+    fetch('/api/stream/backdrop', { method: 'POST', headers: { 'X-Screen-Token': RENDER_KEY, 'Content-Type': blob.type }, body: blob }).catch(() => {});
+  }, 'image/webp', 0.92);
+}
+const RENDER_KEY = new URLSearchParams(location.search).get('render') || '';
+// TV side: the still goes on top, the window video under its hole, the cards drawn here on top of both
+const backdrop = document.createElement('img');
+backdrop.id = 'backdrop'; backdrop.alt = '';
+document.body.insertBefore(backdrop, canvas);
+let backdropV = 0, backdropOK = false, backdropBusy = false;
+async function pollBackdrop() {
+  if (!streamShown || !portalOn() || backdropBusy) return;
+  backdropBusy = true;
+  try {
+    const r = await core.api('/api/stream/backdrop.json');
+    if (r.v && r.v !== backdropV) {
+      const im = new Image(), src = '/api/stream/backdrop.jpg?v=' + r.v;
+      await new Promise((res, rej) => { im.onload = res; im.onerror = rej; im.src = src; });
+      backdrop.src = src; backdropV = r.v; backdropOK = true;
+    }
+  } catch (e) { /* the server hasn't drawn one yet */ }
+  backdropBusy = false;
+}
+function portalShown() {
+  const on = streamShown && portalOn() && backdropOK && video.videoWidth > 0;
+  if (document.body.classList.contains('portal') !== on) { document.body.classList.toggle('portal', on); cardsDirty = true; if (!on) video.removeAttribute('style'); }
+  return on;
+}
+function placeVideo() {   // the video goes exactly where the server cut it from
+  const [w, h] = (look.stream_size || '1280x720').split('x').map(Number);
+  const r = portalRect(w, h), st = video.style;
+  const want = `${100 * r.x / w}%|${100 * r.y / h}%|${100 * r.w / w}%|${100 * r.h / h}%`;
+  if (video.dataset.at === want) return;
+  video.dataset.at = want;
+  [st.left, st.top, st.width, st.height] = want.split('|');
+  st.right = 'auto'; st.bottom = 'auto';
+}
+// the owner moves and resizes what the TV draws itself: Now playing, Up next, the phone box
+function placePlates() {
+  const pl = look.place || {};
+  for (const [item, sel] of [['now', '.now-plate'], ['next', '.next-plate'], ['join', '.join-plate']]) {
+    const el = document.querySelector(sel), p = pl[item] || {};
+    if (el) el.style.transform = p.x || p.y || (p.s && p.s !== 1) ? `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})` : '';
+  }
+  cardsDirty = true;
 }
 
 // ---------- go ----------
@@ -1215,7 +1378,7 @@ $('credit').textContent = cab.credit;
   try { cabinet = await loadCabinet(); cabinet.visible = look.body !== false; } catch (e) { location.replace('/tv?look=classic'); return; }
   window.J3D_OK = true;
   $('loading').classList.add('hidden');
-  if (core.render) { document.body.classList.add('render'); setQualityPick('server'); serveStream(); serverDiag(); }
+  if (core.render) { document.body.classList.add('render'); setQualityPick('server'); await setupServerPicture(); serveStream(); serverDiag(); }
   requestAnimationFrame(frame);
   core.start({
     onReady() {

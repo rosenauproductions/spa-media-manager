@@ -218,7 +218,7 @@
     $('cards-on').checked = s.cards !== false;
     const lk = s.look || {};
     $('lk-lights').value = lk.lights || 'bubbler'; $('lk-tilt').value = lk.tilt ?? 10; $('lk-side').value = lk.side ?? 0;
-    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-stream').checked = !!lk.stream; $('lk-fast').checked = !!lk.stream_fast; $('lk-size').value = lk.stream_size || '1280x720'; streamState(s.stream); $('lk-snow').checked = !!lk.snow; $('lk-body').checked = lk.body !== false; lookLabels();
+    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-stream').checked = !!lk.stream; $('lk-fast').checked = !!lk.stream_fast; $('lk-size').value = lk.stream_size || '1280x720'; streamState(s.stream); $('lk-snow').checked = !!lk.snow; $('lk-body').checked = lk.body !== false; $('lk-portal').checked = lk.portal !== false; place = lk.place || {}; placeFields(); lookLabels();
     const cats = await api('/api/categories'), cs = $('cat'); cs.innerHTML = '';
     cats.forEach((c) => { const o = el('option', '', (c.kind === 'genre' ? 'Genre: ' : c.kind === 'playlist' ? 'Playlist: ' : '') + c.name); o.value = c.id; cs.appendChild(o); });
     cs.value = s.category;
@@ -269,7 +269,7 @@
     const e = $('stream-state'); if (!st || !st.on) { e.textContent = ''; return; }
     const d = st.diag;
     e.textContent = st.error ? 'Media server: ' + st.error
-      : d ? `Media server drawing: ${d.fps} frames/s · ${d.size} · ${d.viewers} TV${d.viewers === 1 ? '' : 's'} watching${d.gpu ? ' · ' + d.gpu : ''}`
+      : d ? `Media server drawing: ${d.fps} frames/s · ${d.size} · ${d.viewers} TV${d.viewers === 1 ? '' : 's'} watching${d.detail ? ' · ' + d.detail : ''}${d.gpu ? ' · ' + d.gpu : ''}`
       : st.running ? 'Media server is starting its 3D browser…' : 'Media server: starting…';
   }
   function lookLabels() {
@@ -277,13 +277,33 @@
     $('lk-zoom-v').textContent = Math.round($('lk-zoom').value * 100) + '%';
     const lf = +$('lk-lift').value; $('lk-lift-v').textContent = lf ? (lf > 0 ? 'up ' : 'down ') + Math.round(Math.abs(lf) * 500) : 'middle';
   }
+  // nudges for what the TV draws itself: x, y in % of the screen, s = size
+  let place = {};
+  function placeFields() {
+    const p = place[$('pl-item').value] || {};
+    $('pl-x').value = p.x || 0; $('pl-y').value = p.y || 0; $('pl-s').value = p.s || 1;
+    placeLabels();
+  }
+  function placeLabels() {
+    const x = +$('pl-x').value, y = +$('pl-y').value;
+    $('pl-x-v').textContent = x ? (x > 0 ? 'right ' : 'left ') + Math.abs(x) : 'as made';
+    $('pl-y-v').textContent = y ? (y > 0 ? 'down ' : 'up ') + Math.abs(y) : 'as made';
+    $('pl-s-v').textContent = Math.round(+$('pl-s').value * 100) + '%';
+  }
+  function movePlace() {
+    place[$('pl-item').value] = { x: +$('pl-x').value, y: +$('pl-y').value, s: +$('pl-s').value };
+    placeLabels(); sendLook();
+  }
+  $('pl-item').onchange = placeFields;
+  ['pl-x', 'pl-y', 'pl-s'].forEach((id) => { $(id).oninput = movePlace; });
+  $('pl-reset').onclick = () => { $('pl-x').value = 0; $('pl-y').value = 0; $('pl-s').value = 1; movePlace(); };
   let lookTimer = null;
   function sendLook() {
     lookLabels(); clearTimeout(lookTimer);
     lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { lights: $('lk-lights').value, tilt: +$('lk-tilt').value,
-      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value } }).then((r) => streamState(r && r.stream))), 250);
+      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked, place } }).then((r) => streamState(r && r.stream))), 250);
   }
-  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-lift', 'lk-follow', 'lk-snow', 'lk-quality', 'lk-stream', 'lk-fast', 'lk-size', 'lk-body'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
+  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-lift', 'lk-follow', 'lk-snow', 'lk-quality', 'lk-stream', 'lk-fast', 'lk-size', 'lk-portal', 'lk-body'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
   $('lk-lights').addEventListener('change', () => { if ($('lk-lights').value === 'christmas') { $('lk-snow').checked = true; sendLook(); } });
   document.querySelectorAll('.lk-pre').forEach((b) => b.onclick = () => { $('lk-tilt').value = b.dataset.t; $('lk-side').value = b.dataset.s; $('lk-zoom').value = b.dataset.z; $('lk-lift').value = 0; sendLook(); });
   $('pin-go').onclick = safe(async () => { await post('/api/admin/login', { pin: $('pin').value }); $('pin').value = ''; loadOwner(); });

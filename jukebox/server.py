@@ -369,6 +369,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
+PLACES = ("cards", "now", "next", "join")   # flip cards, Now playing, Up next, the phone/QR box
 QUALITIES = ("auto", "high", "medium", "game", "low", "still")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
 SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")
@@ -427,7 +428,7 @@ def set_settings(body: dict = Body(...)):
         for k, lo, hi in (("tilt", 0, 40), ("side", -35, 35), ("zoom", 0.6, 1.6), ("lift", -0.2, 0.2)):
             if k in lk:
                 out[k] = round(max(lo, min(hi, float(lk[k]))), 3)
-        for k in ("follow", "snow", "body"):
+        for k in ("follow", "snow", "body", "portal"):
             if k in lk:
                 out[k] = bool(lk[k])
         if lk.get("quality") in QUALITIES:
@@ -436,6 +437,14 @@ def set_settings(body: dict = Body(...)):
             out["stream"] = bool(lk["stream"])
         if "stream_fast" in lk:
             out["stream_fast"] = bool(lk["stream_fast"])
+        if isinstance(lk.get("place"), dict):   # nudges for what the TV draws itself
+            pl = {}
+            for item, v in lk["place"].items():
+                if item in PLACES and isinstance(v, dict):
+                    pl[item] = {"x": round(max(-50, min(50, float(v.get("x", 0)))), 1),
+                                "y": round(max(-50, min(50, float(v.get("y", 0)))), 1),
+                                "s": round(max(0.4, min(2.5, float(v.get("s", 1)))), 2)}
+            out["place"] = pl
         if lk.get("stream_size") in ("1280x720", "1920x1080"):
             out["stream_size"] = lk["stream_size"]
         changes["look"] = out
@@ -499,9 +508,34 @@ def stream_answer(body: dict = Body(...)):
 def stream_diag(body: dict = Body(...)):
     import time as _t
     d = body.get("diag") or {}
-    stream.renderer.diag = {k: d[k] for k in ("fps", "gpu", "size", "viewers") if k in d and isinstance(d[k], (int, float, str))}
+    stream.renderer.diag = {k: d[k] for k in ("fps", "gpu", "size", "viewers", "detail") if k in d and isinstance(d[k], (int, float, str))}
     stream.renderer.diag_at = _t.time()
     return {"ok": True}
+
+
+@app.post("/api/stream/backdrop", dependencies=[Depends(_render_key)])
+async def stream_backdrop_put(request: Request):
+    """The cabinet around the window, drawn now and then; the TV shows it behind the window video."""
+    data = await request.body()
+    kind = ("image/jpeg" if data.startswith(b"\xff\xd8") else "image/png" if data.startswith(b"\x89PNG")
+            else "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else "")
+    if not kind or len(data) > 12_000_000:
+        raise HTTPException(400, "Expected a picture")
+    stream.backdrop["jpg"], stream.backdrop["type"] = data, kind
+    stream.backdrop["v"] += 1
+    return {"v": stream.backdrop["v"]}
+
+
+@app.get("/api/stream/backdrop.json")
+def stream_backdrop_info():
+    return {"v": stream.backdrop["v"]}
+
+
+@app.get("/api/stream/backdrop.jpg")
+def stream_backdrop_get():
+    if not stream.backdrop["jpg"]:
+        raise HTTPException(404, "Not drawn yet")
+    return Response(stream.backdrop["jpg"], media_type=stream.backdrop.get("type", "image/jpeg"), headers={"Cache-Control": "no-store"})
 
 
 @app.on_event("startup")

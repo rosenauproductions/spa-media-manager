@@ -90,6 +90,9 @@ def browser_args(exe: str, url: str, size: str, profile: Path, fast: bool = True
     return args + [url]
 
 
+backdrop = {"v": 0, "jpg": b""}   # the latest still of the cabinet, for TVs that get only the window as video
+
+
 class Renderer:
     """Keeps the hidden browser running while streaming is on; restarts it if it stops."""
 
