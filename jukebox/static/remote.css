@@ -75,3 +75,5 @@ h2{font-size:16px;margin:22px 0 8px}
 .otabs button{flex:1;white-space:nowrap;padding:8px 6px;border:1px solid var(--line,#23262F);border-radius:18px;background:none;color:var(--dim,#9aa);font-size:13px}
 .otabs button.on{background:var(--acc,#f2a541);color:#111;border-color:transparent;font-weight:600}
 .otab{display:none}.otab.on{display:block}
+
+.pl-rows{padding-left:2.2em;margin:.6em 0;max-height:60vh;overflow:auto}.pl-rows li{display:flex;align-items:center;gap:.3em;padding:.2em 0;border-bottom:1px solid rgba(255,255,255,.08)}.pl-rows li.dup{background:rgba(255,120,60,.14)}.pl-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pl-tag{font-size:.75em;color:#ffa070}.mini{padding:.2em .55em;min-width:0}.pl-hit{display:flex;align-items:center;gap:.4em;padding:.2em 0}

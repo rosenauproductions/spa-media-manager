@@ -795,6 +795,59 @@ def art_use_local(album_id: str):
     return art_mod.info(a["id"])
 
 
+# ---------- playlist editor (Jellyfin playlists) ----------
+def _pl():
+    from . import playlists as pl_mod
+    return pl_mod, pl_mod.editor(B().source())
+
+
+@app.get("/api/admin/playlists", dependencies=[Depends(admin)])
+def pl_list():
+    _, src = _pl()
+    return {"playlists": src.playlists()}
+
+
+@app.get("/api/admin/playlists/{pid}", dependencies=[Depends(admin)])
+def pl_items(pid: str, loose: bool = False):
+    m, src = _pl()
+    items = src.playlist_items(pid)
+    dup = {d["entry"] for d in m.duplicates(items, loose)}
+    return {"items": [{**i, "dup": i["entry"] in dup} for i in items], "dups": len(dup), "backups": m.backups(pid)}
+
+
+@app.post("/api/admin/playlists", dependencies=[Depends(admin)])
+def pl_create(body: dict = Body(...)):
+    _, src = _pl()
+    name = str(body.get("name") or "").strip()[:100]
+    if not name:
+        raise BrainError("Give the playlist a name")
+    return {"id": src.playlist_create(name, [str(i) for i in body.get("ids") or []])}
+
+
+@app.post("/api/admin/playlists/{pid}/edit", dependencies=[Depends(admin)])
+def pl_edit(pid: str, body: dict = Body(...)):
+    """One change: rename, add songs, remove entries, move an entry, remove repeats, or put back a saved copy."""
+    m, src = _pl()
+    op, new, out = body.get("op"), pid, {}
+    if op == "rename":
+        src.playlist_rename(pid, str(body.get("name") or "").strip()[:100])
+    elif op == "add":
+        src.playlist_add(pid, [str(i) for i in body.get("ids") or []])
+    elif op == "remove":
+        new = m.remove(src, pid, [str(e) for e in body.get("entries") or []])
+    elif op == "move":
+        new = m.move(src, pid, str(body.get("entry")), int(body.get("index", 0)))
+    elif op == "dedupe":
+        out = m.remove_duplicates(src, pid, bool(body.get("loose")))
+        new = out["id"]
+    elif op == "restore":
+        out["restored"], new = m.restore(src, pid, str(body.get("stamp") or ""))
+    else:
+        raise BrainError("Unknown change")
+    B().playlist_changed(pid, new if new != pid else None)
+    return {"ok": True, **out, "id": new}
+
+
 @app.post("/api/admin/source/rescan", dependencies=[Depends(admin)])
 def rescan_source():
     src = B().source()

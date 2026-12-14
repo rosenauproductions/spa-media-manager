@@ -37,6 +37,10 @@ def album_from(item: dict) -> dict:
     }
 
 
+class Forbidden(SourceError):
+    pass
+
+
 class Jellyfin(Source):
     kind = "jellyfin"
 
@@ -69,6 +73,67 @@ class Jellyfin(Source):
             raise SourceError(f"Jellyfin answered {e.code} for {path}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise SourceError(f"Can't reach Jellyfin at {self.url}: {getattr(e, 'reason', e)}") from e
+
+    def _send(self, method: str, path: str, params: dict | None = None, body=None):
+        """POST / DELETE for the playlist editor."""
+        if not self.url or not self.key:
+            raise SourceError("Jellyfin isn't set up yet: add its address and an API key in Admin")
+        q = ("?" + urllib.parse.urlencode(params)) if params else ""
+        data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
+        req = urllib.request.Request(self.url + path + q, data=data, method=method, headers={
+            "X-Emby-Token": self.key, "Accept": "application/json", "Content-Type": "application/json",
+            "X-Emby-Authorization": f'MediaBrowser Client="Jukebox", Device="Brain", DeviceId="{self.device_id}", Version="1.0"',
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                raw = r.read()
+                return json.loads(raw) if raw.strip() else None
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise Forbidden("Jellyfin won't let the jukebox change this playlist") from e
+            raise SourceError(f"Jellyfin answered {e.code} for {path}") from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise SourceError(f"Can't reach Jellyfin at {self.url}: {getattr(e, 'reason', e)}") from e
+
+    # --- playlist editor ---
+    def playlists(self) -> list[dict]:
+        items = self._items(IncludeItemTypes="Playlist", SortBy="SortName", Fields="ChildCount")
+        return [{"id": p["Id"], "name": p.get("Name") or "", "count": p.get("ChildCount")} for p in items
+                if (p.get("MediaType") or "Audio") == "Audio"]
+
+    def playlist_items(self, pid: str) -> list[dict]:
+        """Every entry in order. "entry" is the entry's own id (the same song can be in twice)."""
+        items = (self._get(f"/Playlists/{pid}/Items", {"UserId": self.user_id()}, timeout=60) or {}).get("Items") or []
+        return [{**song_from(i), "entry": i.get("PlaylistItemId") or ""} for i in items]
+
+    def playlist_remove(self, pid: str, entries: list[str]) -> None:
+        for k in range(0, len(entries), 50):   # a few at a time keeps the address short
+            self._send("DELETE", f"/Playlists/{pid}/Items", {"entryIds": ",".join(entries[k:k + 50])})
+
+    def playlist_add(self, pid: str, ids: list[str]) -> None:
+        for k in range(0, len(ids), 50):
+            self._send("POST", f"/Playlists/{pid}/Items", {"ids": ",".join(ids[k:k + 50]), "userId": self.user_id()})
+
+    def playlist_move(self, pid: str, entry: str, index: int) -> None:
+        self._send("POST", f"/Playlists/{pid}/Items/{entry}/Move/{int(index)}")
+
+    def playlist_create(self, name: str, ids: list[str] | None = None) -> str:
+        r = self._send("POST", "/Playlists", body={"Name": name, "Ids": ids or [], "UserId": self.user_id(), "MediaType": "Audio"}) or {}
+        return r.get("Id") or ""
+
+    def playlist_replace(self, pid: str, name: str, ids: list[str]) -> str:
+        """Newer Jellyfin lets only the playlist's owner take songs out, and an API key isn't a user. So build
+        the playlist again in the wanted order under the same name, then delete the old one."""
+        new = self.playlist_create(name, ids[:200])
+        if not new:
+            raise SourceError("Jellyfin didn't make the new playlist")
+        if len(ids) > 200:
+            self.playlist_add(new, ids[200:])
+        self._send("DELETE", f"/Items/{pid}")
+        return new
+
+    def playlist_rename(self, pid: str, name: str) -> None:
+        self._send("POST", f"/Playlists/{pid}", body={"Name": name})
 
     def user_id(self) -> str:
         if self._uid:

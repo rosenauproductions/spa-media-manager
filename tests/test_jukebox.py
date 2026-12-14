@@ -415,3 +415,83 @@ def test_radio_is_the_filler_and_a_pick_interrupts_it(b):
     b.request(b.by_code("A1"), "g1", admin=True)
     assert b.progress("radio-live", 31, "play")["commands"] == ["skip"]       # a pick ends the radio
     assert b.next_song()["song"]["id"] == "s00"   # A1
+
+
+class FakeJF(Fake):
+    """A Jellyfin-like source with one playlist that has repeats."""
+
+    def __init__(self):
+        super().__init__()
+        self.pl = [("e1", "s00"), ("e2", "s01"), ("e3", "s00"), ("e4", "s11"), ("e5", "s01")]
+        self.n = 5
+
+    def playlists(self):
+        return [{"id": "p1", "name": "Party", "count": len(self.pl)}]
+
+    def playlist_items(self, pid):
+        return [{**self.song(sid), "entry": e} for e, sid in self.pl]
+
+    def playlist_remove(self, pid, entries):
+        self.pl = [x for x in self.pl if x[0] not in entries]
+
+    def playlist_add(self, pid, ids):
+        for i in ids:
+            self.n += 1
+            self.pl.append((f"e{self.n}", i))
+
+    def playlist_move(self, pid, entry, index):
+        x = next(p for p in self.pl if p[0] == entry)
+        self.pl.remove(x)
+        self.pl.insert(index, x)
+
+
+def test_playlist_editor_dedupe_and_restore(b):
+    jf = FakeJF()
+    sources.set_for_tests(jf)
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    assert c.post("/api/admin/login", json={"pin": "4321"}).status_code == 200
+    assert c.get("/api/admin/playlists").json()["playlists"][0]["name"] == "Party"
+    r = c.get("/api/admin/playlists/p1").json()
+    assert r["dups"] == 2 and [i["dup"] for i in r["items"]] == [False, False, True, False, True]
+    d = c.post("/api/admin/playlists/p1/edit", json={"op": "dedupe"}).json()
+    assert d["removed"] == 2 and d["left"] == 3 and [e for e, _ in jf.pl] == ["e1", "e2", "e4"]
+    c.post("/api/admin/playlists/p1/edit", json={"op": "move", "entry": "e4", "index": 0})
+    assert [e for e, _ in jf.pl] == ["e4", "e1", "e2"]
+    stamp = c.get("/api/admin/playlists/p1").json()["backups"][0]["stamp"]
+    assert c.post("/api/admin/playlists/p1/edit", json={"op": "restore", "stamp": stamp}).json()["restored"] == 5
+    assert [s for _, s in jf.pl] == ["s00", "s01", "s00", "s11", "s01"]
+
+
+def test_playlist_loose_repeats():
+    from jukebox.playlists import duplicates
+    items = [{"id": "a", "title": "Hey Jude (Remastered)", "artist": "The Beatles"}, {"id": "b", "title": "Hey Jude", "artist": "The Beatles"}]
+    assert duplicates(items) == [] and [i["id"] for i in duplicates(items, loose=True)] == ["b"]
+
+
+def test_playlist_editor_needs_jellyfin(b):
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    c.post("/api/admin/login", json={"pin": "4321"})
+    r = c.get("/api/admin/playlists")
+    assert r.status_code >= 400 and "Jellyfin" in r.text
+
+
+def test_playlist_rebuilt_when_jellyfin_refuses(b):
+    from jukebox.sources.jellyfin import Forbidden
+
+    class Locked(FakeJF):
+        def playlist_remove(self, pid, entries):
+            raise Forbidden("no")
+
+        def playlist_replace(self, pid, name, ids):
+            self.pl = [(f"n{k}", i) for k, i in enumerate(ids)]
+            return "p2"
+
+        def playlists(self):
+            return [{"id": "p1", "name": "Party", "count": 5}]
+
+    jf = Locked()
+    sources.set_for_tests(jf)
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    c.post("/api/admin/login", json={"pin": "4321"})
+    r = c.post("/api/admin/playlists/p1/edit", json={"op": "dedupe"}).json()
+    assert r["id"] == "p2" and [s for _, s in jf.pl] == ["s00", "s01", "s11"]

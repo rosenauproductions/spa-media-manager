@@ -366,6 +366,63 @@
   function titleFields(t) { $('ti-on').checked = !!t.on; $('ti-text').value = t.text || ''; $('ti-color').value = t.color || '#f3e2b8'; tiInputs().forEach((i) => { i.value = t[i.dataset.k] ?? i.dataset.d; }); titleLabels(); }
   function titleValues() { const t = { on: $('ti-on').checked, text: $('ti-text').value, color: $('ti-color').value }; tiInputs().forEach((i) => { t[i.dataset.k] = +i.value; }); return t; }
   [...tiInputs(), $('ti-on'), $('ti-text'), $('ti-color')].forEach((i) => { i.oninput = () => { titleLabels(); sendLook(); }; i.onchange = i.oninput; });
+  // ---------- playlist editor ----------
+  let plId = '', plItems = [];
+  async function plLoad() {
+    const r = await api('/api/admin/playlists');
+    const sel = $('pl-pick'), keep = plId;
+    sel.innerHTML = '<option value="">Pick a playlist…</option>';
+    r.playlists.forEach((p) => { const o = el('option', null, `${p.name}${p.count != null ? ` (${p.count})` : ''}`); o.value = p.id; sel.appendChild(o); });
+    sel.value = keep; if (keep) await plOpen(keep);
+  }
+  async function plOpen(id) {
+    plId = id; $('pl-edit').classList.toggle('hidden', !id);
+    if (!id) return;
+    const r = await api(`/api/admin/playlists/${encodeURIComponent(id)}?loose=${$('pl-loose').checked}`);
+    plItems = r.items;
+    const o = $('pl-pick').selectedOptions[0]; $('pl-name').value = o ? o.textContent.replace(/ \(\d+\)$/, '') : '';
+    $('pl-sum').textContent = `${r.items.length} songs · ${r.dups ? r.dups + ' repeats (marked below)' : 'no repeats'}`;
+    $('pl-dedupe').disabled = !r.dups; $('pl-dedupe').textContent = r.dups ? `Remove ${r.dups} repeats` : 'No repeats';
+    const b = $('pl-backups'); b.innerHTML = '';
+    if (!r.backups.length) b.appendChild(el('option', null, 'No saved copies yet'));
+    r.backups.forEach((k) => { const op = el('option', null, `${new Date(k.at * 1000).toLocaleString()} · ${k.count} songs · ${k.why}`); op.value = k.stamp; b.appendChild(op); });
+    $('pl-restore').disabled = !r.backups.length;
+    const ol = $('pl-rows'); ol.innerHTML = '';
+    plItems.forEach((it, i) => {
+      const li = el('li', it.dup ? 'dup' : null);
+      li.appendChild(el('span', 'pl-t', `${it.title} · ${it.artist}`));
+      if (it.dup) li.appendChild(el('span', 'pl-tag', 'repeat'));
+      for (const [t, fn] of [['▲', () => plMove(i, i - 1)], ['▼', () => plMove(i, i + 1)], ['✕', () => plEdit({ op: 'remove', entries: [it.entry] })]]) {
+        const bt = el('button', 'ghost mini', t); bt.onclick = safe(fn); li.appendChild(bt);
+      }
+      ol.appendChild(li);
+    });
+  }
+  async function plEdit(body) {
+    const r = await post(`/api/admin/playlists/${encodeURIComponent(plId)}/edit`, body);
+    if (r.id) plId = r.id;   // Jellyfin may have needed the playlist made again (new id, same name)
+    await plLoad(); return r;
+  }
+  async function plMove(i, j) { if (j < 0 || j >= plItems.length) return; await plEdit({ op: 'move', entry: plItems[i].entry, index: j }); }
+  $('pl-pick').onchange = safe(() => plOpen($('pl-pick').value));
+  $('pl-loose').onchange = safe(() => plOpen(plId));
+  $('pl-reload').onclick = safe(plLoad);
+  $('pl-new').onclick = safe(async () => { const n = $('pl-newname').value.trim(); if (!n) return; const r = await post('/api/admin/playlists', { name: n }); $('pl-newname').value = ''; plId = r.id; await plLoad(); toast('Playlist made'); });
+  $('pl-rename').onclick = safe(async () => { await plEdit({ op: 'rename', name: $('pl-name').value }); toast('Renamed'); });
+  $('pl-dedupe').onclick = safe(async () => { const r = await plEdit({ op: 'dedupe', loose: $('pl-loose').checked }); toast(`Took out ${r.removed} repeats · ${r.left} songs left`); });
+  $('pl-restore').onclick = safe(async () => { const r = await plEdit({ op: 'restore', stamp: $('pl-backups').value }); toast(`Put back ${r.restored} songs`); });
+  let plT = 0;
+  $('pl-q').oninput = () => { clearTimeout(plT); plT = setTimeout(safe(async () => {
+    const q = $('pl-q').value.trim(), box = $('pl-found'); box.innerHTML = '';
+    if (q.length < 2) return;
+    const r = await api('/api/search?q=' + encodeURIComponent(q));
+    r.songs.slice(0, 15).forEach((s) => {
+      const row = el('div', 'pl-hit'); row.appendChild(el('span', 'pl-t', `${s.title} · ${s.artist}`));
+      const bt = el('button', 'ghost mini', '+'); bt.onclick = safe(async () => { await plEdit({ op: 'add', ids: [s.id] }); toast('Added'); }); row.appendChild(bt);
+      box.appendChild(row);
+    });
+  }), 350); };
+  document.querySelector('.otabs button[data-o=music]').addEventListener('click', () => { if (!$('pl-pick').options.length) plLoad().catch((e) => { $('pl-pick').innerHTML = '<option value="">No playlists</option>'; $('pl-sum').textContent = ''; toast(e.message); }); });
   const offBoxes = () => [...document.querySelectorAll('#off-list input[data-off]')];
   // ticked = the effect is on; look.off lists the ones switched off
   function offFields(o) { offBoxes().forEach((b) => { b.checked = !o[b.dataset.off]; }); }

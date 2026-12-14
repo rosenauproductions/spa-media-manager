@@ -97,6 +97,20 @@
       </div>
       <div class="row"><button id="s-save" class="primary">Save</button><button id="s-test" class="ghost">Test</button><button id="s-rescan" class="ghost">Rescan</button></div>
       <p id="s-msg" class="small dim"></p>
+      <h2>Playlists</h2>
+      <p class="small dim">Edits your Jellyfin playlists. Before songs are taken out, the playlist is saved, so you can put it back.</p>
+      <div class="row"><select id="pl-pick"></select><button class="ghost" id="pl-reload">↻</button></div>
+      <div class="row"><input id="pl-newname" placeholder="New playlist name"><button class="ghost" id="pl-new">Make it</button></div>
+      <div id="pl-edit" class="hidden">
+        <div class="row"><input id="pl-name"><button class="ghost" id="pl-rename">Rename</button></div>
+        <p id="pl-sum" class="small"></p>
+        <label class="check"><input id="pl-loose" type="checkbox"> Also count the same title by the same artist (from another album) as a repeat</label>
+        <div class="row"><button class="primary" id="pl-dedupe">Remove repeats</button></div>
+        <div class="row"><select id="pl-backups"></select><button class="ghost" id="pl-restore">Put back</button></div>
+        <label class="field">Add songs<input id="pl-q" placeholder="Search your music"></label>
+        <div id="pl-found"></div>
+        <ol id="pl-rows" class="pl-rows"></ol>
+      </div>
       <h2>Guests</h2>
       <label class="check"><input id="g-on" type="checkbox"> Guests can pick songs</label>
       <label class="field">Picks per phone per hour (0 = no limit)<input id="g-picks" type="number" min="0" max="50"></label>

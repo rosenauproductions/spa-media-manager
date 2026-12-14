@@ -198,6 +198,18 @@ class Brain:
             self.save()
         return self.selection()
 
+    def playlist_changed(self, old: str, new: str | None = None) -> None:
+        """The owner edited a playlist: forget its songs; if it was rebuilt under a new id, follow it."""
+        with self.lock:
+            for k in ("playlist:" + old, "playlist:" + (new or old)):
+                self._cat_cache.pop(k, None)
+                self._cat_total.pop(k, None)
+            d = self.st["display"]
+            if new and d.get("category") == "playlist:" + old:
+                d["category"] = "playlist:" + new
+            d["v"] = d.get("v", 0) + 1
+            self.save()
+
     def card(self, page: int, n: int) -> dict:
         sel = self.selection(page)
         c = next((c for c in sel["cards"] if c["n"] == n), None)
