@@ -906,6 +906,7 @@ const wins = GROUPS.map((range, w) => {
   const fm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: front.t }));
   const bm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: back.t }));
   bm.rotation.x = Math.PI; bm.position.z = -0.0004;
+  fm.userData.mat = fm.material; bm.userData.mat = bm.material;
   flip.add(fm, bm); book.add(pivot);
   return { range, w, flip, front, back };
 });
@@ -949,6 +950,11 @@ function clip(g, text, w) {
   return text + '…';
 }
 let cardsDirty = true, cardsAt = 0;
+const BLACK = new THREE.MeshBasicMaterial({ color: 0x000000 });
+function blackCards(on) {
+  for (const w of wins) for (const m of w.flip.children) m.material = on ? BLACK : m.userData.mat;
+  for (const w of wins) { if (on) w.flip.rotation.x = 0; w.flip.scale.set(on ? 1.1 : 1, on ? 1.3 : 1, 1); }   // flat black windows, a little oversize so none of the model's own card shows
+}
 function paint(target, win, sel) { drawCard(target.c.getContext('2d'), win, sel); target.t.needsUpdate = true; cardsDirty = true; }
 // the owner can nudge the cards (look.place.cards: x, y in % of the screen, s = size), here in 3D so it works everywhere
 const STRIP_MID = new THREE.Vector3((ST.x0 + ST.x1) / 2, (ST.y0 + ST.y1) / 2, ST.z((ST.y0 + ST.y1) / 2));
@@ -1107,7 +1113,7 @@ function frame(now) {
   if (carrying) heldFollow();
   placeCamera(now, dt);
   placeCards();
-  if (core.render) book.visible = cardsOn && !portalOn();   // a TV getting only the window draws its own cards
+  if (core.render) blackCards(portalOn());   // a TV getting only the window draws its own cards: leave black windows for them
   if (hq) hq.render(); else renderer.render(scene, camera);
   if (core.render) { copyOut(); serverLevel(now); }
 }
