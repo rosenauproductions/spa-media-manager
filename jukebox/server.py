@@ -456,7 +456,7 @@ def set_settings(body: dict = Body(...)):
             out["place"] = pl
         if isinstance(lk.get("ov"), dict):   # selection cards as a tilted overlay
             o = lk["ov"]
-            out["ov"] = {"on": bool(o.get("on")), "tilt": round(max(-60, min(60, float(o.get("tilt", 25)))), 1),
+            out["ov"] = {"on": bool(o.get("on")), "flat": bool(o.get("flat")), "tilt": round(max(-60, min(60, float(o.get("tilt", 25)))), 1),
                          "turn": round(max(-60, min(60, float(o.get("turn", 0)))), 1),
                          "depth": round(max(200, min(3000, float(o.get("depth", 900)))))}
         if isinstance(lk.get("light"), dict):   # lighting

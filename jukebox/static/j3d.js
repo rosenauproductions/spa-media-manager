@@ -1705,6 +1705,8 @@ function showOverlayCards() {
   document.body.classList.toggle('ovcards', on);
   if (!on) return;
   const o = look.ov || {}, p = (look.place && look.place.cards) || {};
+  // flat: straight on, no perspective (page turns become a flat flip, the cheapest look)
+  if (o.flat) { ovEl.style.transform = `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})`; return; }
   ovEl.style.transform = `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1}) perspective(${o.depth || 900}px) rotateX(${o.tilt ?? 25}deg) rotateY(${o.turn || 0}deg)`;
 }
 
