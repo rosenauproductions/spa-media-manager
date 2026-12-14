@@ -104,6 +104,7 @@ class Renderer:
             if not alive:
                 if self.proc is not None:
                     fails += 1
+                    self.error = f"The 3D browser stopped (code {self.proc.returncode}): {self._log_tail()}"
                 self._start()
             elif time.time() - self.started > 60:
                 fails = 0
@@ -126,9 +127,17 @@ class Renderer:
                 self.proc = subprocess.Popen(browser_args(exe, self.url(size), size, profile), stdout=log, stderr=log,
                                              stdin=subprocess.DEVNULL, creationflags=flags)
             self.started = time.time()
-            self.error = ""
         except OSError as e:
             self.error = f"Couldn't start {Path(exe).name}: {e}"
+
+    def _log_tail(self) -> str:
+        """The browser's last words, so the phone can say why it stopped."""
+        try:
+            lines = (config.STATE_DIR / "render-browser.log").read_text(errors="replace").splitlines()
+        except OSError:
+            return "no log"
+        useful = [x.strip() for x in lines if x.strip() and "GL Driver Message" not in x]
+        return (useful[-1] if useful else "no message")[-300:]
 
     def stop(self) -> None:
         with self.lock:
@@ -143,6 +152,8 @@ class Renderer:
     def status(self) -> dict:
         running = bool(self.proc and self.proc.poll() is None)
         fresh = time.time() - self.diag_at < 10
+        if fresh:
+            self.error = ""
         return {"on": self.want, "running": running, "drawing": running and fresh, "error": self.error,
                 "browser": Path(self.browser).name if self.browser else None, "diag": self.diag if fresh else None,
                 "viewers": self.diag.get("viewers", 0) if fresh else 0}
