@@ -1187,6 +1187,16 @@ function applyLook(l) {
   const want = l.changer !== 'v1';   // a different changer: start over with it
   if (want !== V2) { try { localStorage.setItem('jbLayout', want ? 'v2' : 'v1'); } catch (e) { /* private */ } location.reload(); return; }
   placePlates();
+  applyBare();
+}
+// test: no 3D at all but the arm, the turntable and the one disc it carries (look.off.scene)
+function applyBare() {
+  const on = offFx('scene'), keep = new Set([inside, rig, tt, mech, held]);
+  for (const o of [...scene.children, ...inside.children, ...rig.children]) {
+    if (o.isLight || keep.has(o)) continue;
+    if (on) { if (o.userData.bare === undefined) o.userData.bare = o.visible; o.visible = false; }
+    else if (o.userData.bare !== undefined) { o.visible = o.userData.bare; delete o.userData.bare; }
+  }
 }
 const t0 = performance.now();
 let intro = 1;   // no fly-in at start

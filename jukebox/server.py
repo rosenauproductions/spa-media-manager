@@ -377,7 +377,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
-OFF_FX = ("wheel", "show", "bubbles", "glow", "lights", "shadows", "shine", "spin", "snow")
+OFF_FX = ("scene", "wheel", "show", "bubbles", "glow", "lights", "shadows", "shine", "spin", "snow")
 PLACES = ("cards", "now", "next", "join", "window", "front")   # cards, Now playing, Up next, QR box, streamed window, cabinet still
 QUALITIES = ("auto", "high", "medium", "game", "low", "still")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")

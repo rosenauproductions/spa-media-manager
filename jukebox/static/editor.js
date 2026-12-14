@@ -52,8 +52,8 @@
     join: { name: 'Pick from your phone', fields: place('join') },
     window: { name: 'Streamed window', note: 'Only when the media server sends just the window: the video and the cabinet picture round it.', fields: [
       ...place('window').map((f) => ({ ...f, label: 'Window ' + f.label.toLowerCase() })), ...place('front').map((f) => ({ ...f, label: 'Cabinet picture ' + f.label.toLowerCase() }))] },
-    effects: { name: 'Heavy effects', note: 'Untick to switch off on a TV that draws the 3D itself, to see what slows it down. The media server keeps them all.', fields: [
-      ['wheel', 'The carousel of discs (untick to test just the arm, turntable and one disc)'], ['show', 'Light show'], ['bubbles', 'Bubbles'], ['glow', 'Glow spots'], ['lights', 'Coloured lights'], ['shadows', 'Shadows'], ['shine', 'Shiny metal and rainbow reflections'], ['spin', 'Spinning record'], ['snow', 'Snow']]
+    effects: { name: 'Heavy effects', note: 'Untick to switch off on a TV that draws the 3D itself, to see what slows it down. Only works with "Draw the 3D on the media server" off (Owner → TV & server); the media server keeps them all.', fields: [
+      ['scene', 'Everything else in 3D (untick to test only the arm, the turntable and one disc)'], ['wheel', 'The carousel of discs (untick to test just the arm, turntable and one disc)'], ['show', 'Light show'], ['bubbles', 'Bubbles'], ['glow', 'Glow spots'], ['lights', 'Coloured lights'], ['shadows', 'Shadows'], ['shine', 'Shiny metal and rainbow reflections'], ['spin', 'Spinning record'], ['snow', 'Snow']]
       .map(([k, label]) => ({ k: 'off.' + k, label, type: 'check', d: false, invert: true })) },
   };
 
