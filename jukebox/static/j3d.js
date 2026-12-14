@@ -1236,10 +1236,15 @@ async function answerViewer(o) {
     if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) { viewers.delete(pc); pc.close(); ms.getTracks().forEach((t) => t.stop()); }
   };
 }
+let lastError = '';
 function serverDiag() {
+  addEventListener('error', (e) => { lastError = String(e.message || e.error || 'error').slice(0, 200); });
+  addEventListener('unhandledrejection', (e) => { lastError = String((e.reason && e.reason.message) || e.reason).slice(0, 200); });
+  const ce = console.error.bind(console);   // three.js reports shader trouble here
+  console.error = (...a) => { lastError = a.map(String).join(' ').slice(0, 200); ce(...a); };
   setInterval(() => {
     const d = core.diag || {};
-    core.post('/api/stream/diag', { diag: { fps: d.fps, gpu: d.gpu, size: `${out.c.width}x${out.c.height}` + (portalOn() ? ' (window only)' : ''), viewers: viewers.size, detail: LEVELS[hqLevel].name + (hq ? '' : ' (no glow: add-on failed)') } }).catch(() => {});
+    core.post('/api/stream/diag', { diag: { fps: d.fps, gpu: d.gpu, size: `${out.c.width}x${out.c.height}` + (portalOn() ? ' (window only)' : ''), viewers: viewers.size, detail: LEVELS[hqLevel].name + (hq ? '' : ' (no glow: add-on failed)') + ` · ${N || 0} discs` + (lastError ? ' · problem: ' + lastError : '') } }).catch(() => {});
   }, 3000);
 }
 
@@ -1316,18 +1321,25 @@ function copyOut() {
   out.g.drawImage(canvas, r.x * k, r.y * k, r.w * k, r.h * k, 0, 0, r.w, r.h);
   const now = performance.now();
   if (!out.rect || ['x', 'y', 'w', 'h'].some((q) => out.rect[q] !== r[q])) { out.rect = r; backdropDue = now + 800; }
-  if (backdropDue && now > backdropDue && portalOn()) { backdropDue = now + 60000; sendBackdrop(w, h, r, k); }
+  if (backdropDue && now > backdropDue && portalOn()) { backdropDue = now + 60000; sendBackdrop(w, h, r); }
 }
-function sendBackdrop(w, h, r, k) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
+const OVERSCAN = 1.5;   // the cabinet still reaches past the screen edges, so the owner can move it around
+function sendBackdrop(w, h, r) {
+  // one extra, zoomed-out drawing: the same scale, just more of the cabinet around the edges
+  const W = Math.round(w * OVERSCAN), H = Math.round(h * OVERSCAN), ox = (W - w) / 2, oy = (H - h) / 2;
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+  camera.zoom = 1 / OVERSCAN; camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, w, h);
+  g.drawImage(canvas, 0, 0);
+  camera.zoom = 1; camera.updateProjectionMatrix();
+  resize();
   // cut the hole, its edges fading out so the window video blends in under them
   g.globalCompositeOperation = 'destination-out';
   for (let i = 0; i < FEATHER; i++) {
     g.fillStyle = `rgba(0,0,0,${(i + 1) / FEATHER})`;
-    g.fillRect(r.x + i + 2, r.y + i + 2, r.w - 2 * (i + 2), r.h - 2 * (i + 2));
+    g.fillRect(ox + r.x + i + 2, oy + r.y + i + 2, r.w - 2 * (i + 2), r.h - 2 * (i + 2));
   }
   c.toBlob((blob) => {
     if (!blob) return;

@@ -78,9 +78,11 @@
       <label class="check"><input id="lk-portal" type="checkbox"> Send only the window as video (the TV draws the cards and shows a still of the cabinet front)</label>
       <div id="stream-state" class="small dim"></div>
       <h3>Move things on the TV</h3>
+      <p class="small dim">Drag the boxes on this little TV screen. Tap one, then use the sliders for fine moves and size.</p>
+      <div id="pl-screen"></div>
       <label class="field">What to move<select id="pl-item"><option value="cards">Selection cards</option><option value="now">Now playing</option><option value="next">Up next</option><option value="join">Pick from your phone (QR)</option><option value="window">The 3D window (from the media server)</option><option value="front">The cabinet front picture</option></select></label>
-      <label class="field">Left / right <span id="pl-x-v" class="dim"></span><input id="pl-x" type="range" min="-50" max="50" step="0.5"></label>
-      <label class="field">Up / down <span id="pl-y-v" class="dim"></span><input id="pl-y" type="range" min="-50" max="50" step="0.5"></label>
+      <label class="field">Left / right <span id="pl-x-v" class="dim"></span><input id="pl-x" type="range" min="-100" max="100" step="0.5"></label>
+      <label class="field">Up / down <span id="pl-y-v" class="dim"></span><input id="pl-y" type="range" min="-100" max="100" step="0.5"></label>
       <label class="field">Size <span id="pl-s-v" class="dim"></span><input id="pl-s" type="range" min="0.4" max="2.5" step="0.05"></label>
       <div class="row"><button class="ghost" id="pl-reset">Put it back</button></div>
       <label class="check"><input id="lk-snow" type="checkbox"> Falling snow</label>

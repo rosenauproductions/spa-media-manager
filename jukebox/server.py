@@ -441,8 +441,8 @@ def set_settings(body: dict = Body(...)):
             pl = {}
             for item, v in lk["place"].items():
                 if item in PLACES and isinstance(v, dict):
-                    pl[item] = {"x": round(max(-50, min(50, float(v.get("x", 0)))), 1),
-                                "y": round(max(-50, min(50, float(v.get("y", 0)))), 1),
+                    pl[item] = {"x": round(max(-100, min(100, float(v.get("x", 0)))), 1),
+                                "y": round(max(-100, min(100, float(v.get("y", 0)))), 1),
                                 "s": round(max(0.4, min(2.5, float(v.get("s", 1)))), 2)}
             out["place"] = pl
         if lk.get("stream_size") in ("1280x720", "1920x1080"):

@@ -282,7 +282,29 @@
   function placeFields() {
     const p = place[$('pl-item').value] || {};
     $('pl-x').value = p.x || 0; $('pl-y').value = p.y || 0; $('pl-s').value = p.s || 1;
-    placeLabels();
+    placeLabels(); drawScreen();
+  }
+  // where each thing sits on the TV as made (centre x, y and size, in % of the screen)
+  const HOME = { front: [50, 50, 150, 150, 'Cabinet front'], window: [50, 33, 75, 66, '3D window'], cards: [50, 77, 56, 13, 'Cards'],
+    next: [12, 8, 21, 9, 'Up next'], now: [13, 86, 23, 15, 'Now playing'], join: [87, 86, 23, 13, 'Pick from phone'] };
+  function drawScreen() {
+    const scr = $('pl-screen'); scr.innerHTML = '';
+    for (const [item, [cx, cy, w, h, name]] of Object.entries(HOME)) {
+      const p = place[item] || {}, sc = p.s || 1, b = el('div', 'pl-box' + (w >= 75 ? ' big' : '') + (item === $('pl-item').value ? ' sel' : ''), name);
+      Object.assign(b.style, { left: (cx + (p.x || 0) - w * sc / 2) + '%', top: (cy + (p.y || 0) - h * sc / 2) + '%', width: w * sc + '%', height: h * sc + '%' });
+      b.onpointerdown = (e) => {
+        e.preventDefault(); $('pl-item').value = item; placeFields();
+        const r = scr.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, px = p.x || 0, py = p.y || 0;
+        const move = (m) => {
+          $('pl-x').value = Math.max(-100, Math.min(100, Math.round((px + (m.clientX - x0) / r.width * 100) * 2) / 2));
+          $('pl-y').value = Math.max(-100, Math.min(100, Math.round((py + (m.clientY - y0) / r.height * 100) * 2) / 2));
+          movePlace();
+        };
+        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+      };
+      scr.appendChild(b);
+    }
   }
   function placeLabels() {
     const x = +$('pl-x').value, y = +$('pl-y').value;
@@ -292,7 +314,7 @@
   }
   function movePlace() {
     place[$('pl-item').value] = { x: +$('pl-x').value, y: +$('pl-y').value, s: +$('pl-s').value };
-    placeLabels(); sendLook();
+    placeLabels(); drawScreen(); sendLook();
   }
   $('pl-item').onchange = placeFields;
   ['pl-x', 'pl-y', 'pl-s'].forEach((id) => { $(id).oninput = movePlace; });
