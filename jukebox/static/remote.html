@@ -77,6 +77,14 @@
       <label>Picture sent to the TV <select id="lk-size"><option value="1280x720">720p</option><option value="1920x1080">1080p (sharper, needs good wifi)</option></select></label>
       <label class="check"><input id="lk-portal" type="checkbox"> Send only the window as video (the TV draws the cards and shows a still of the cabinet front)</label>
       <div id="stream-state" class="small dim"></div>
+      <h3>Lighting</h3>
+      <label class="field">Overall brightness <span id="li-bright-v" class="dim"></span><input id="li-bright" class="li" data-k="bright" type="range" min="0.3" max="2.5" step="0.05"></label>
+      <label class="field">Room light (outside the window) <span id="li-room-v" class="dim"></span><input id="li-room" class="li" data-k="room" type="range" min="0" max="3" step="0.05"></label>
+      <label class="field">Lamp inside the cabinet <span id="li-lamp-v" class="dim"></span><input id="li-lamp" class="li" data-k="lamp" type="range" min="0" max="3" step="0.05"></label>
+      <label class="field">Coloured light from the tubes <span id="li-color-v" class="dim"></span><input id="li-color" class="li" data-k="color" type="range" min="0" max="3" step="0.05"></label>
+      <label class="field">Glow around lights (media server only) <span id="li-glow-v" class="dim"></span><input id="li-glow" class="li" data-k="glow" type="range" min="0" max="4" step="0.1"></label>
+      <label class="field">Colour change speed <span id="li-speed-v" class="dim"></span><input id="li-speed" class="li" data-k="speed" type="range" min="0" max="5" step="0.1"></label>
+      <div class="row"><button class="ghost" id="li-reset">Lighting as made</button></div>
       <h3>Selection cards</h3>
       <label class="check"><input id="ov-on" type="checkbox"> Show the cards as a flat overlay the TV tilts (sharper, faster) instead of on the 3D cabinet</label>
       <label class="field">Tilt back <span id="ov-tilt-v" class="dim"></span><input id="ov-tilt" type="range" min="-60" max="60" step="1"></label>

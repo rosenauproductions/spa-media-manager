@@ -52,7 +52,8 @@ scene.environmentIntensity = 0.55;
 const camera = new THREE.PerspectiveCamera(30, 16 / 9, 0.01, 50);
 const key = new THREE.DirectionalLight(0xffe2c0, 1.4);
 key.position.set(1.5, 2.5, 3);
-scene.add(key, new THREE.AmbientLight(0x403028, 0.6));
+const ambient = new THREE.AmbientLight(0x403028, 0.6);
+scene.add(key, ambient);
 
 // ---------- quality: how hard the TV's graphics chip has to work ----------
 // high: sharp, shadows, colored lights. medium: 720 lines. low: 540 lines, no shadows, no colored
@@ -308,7 +309,8 @@ const LIGHT_SHOWS = {
     const back = depth > 0.02 ? FX_Z - (FX_Z - (B.zb + 0.02)) * depth : null;
     const curve = archCurve(T.inset ?? 0.04, B.y0 + 0.012 + (T.low || 0), FX_Z, back, T.lean || 0), segs = 320, radial = 10;
     const geo = new THREE.TubeGeometry(curve, segs, 0.014 * (T.size || 1), radial, false);
-    const paint = tubeColors(geo, segs, radial, (u, t, c) => c.setHSL((u * 0.9 + t * 0.04) % 1, 0.95, 0.56));
+    const paint = tubeColors(geo, segs, radial, (u, h, c) => c.setHSL((u * 0.9 + h) % 1, 0.95, 0.56));
+    let hue = 0;   // the colour wheel's turn; look.light.speed sets how fast
     fx.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
     const glows = [];
     for (let u = 0; u <= 1; u += 0.025) { const g = glow(0xffffff, 0.1, 0.4); g.position.copy(curve.getPointAt(u)); g.userData.u = u; fx.add(g); glows.push(g); }
@@ -324,9 +326,10 @@ const LIGHT_SHOWS = {
     const lights = addLights([0xff4060, 0x40a0ff]);
     let frameN = 0;
     fxTick = (t, dt) => {
-      if (frameN++ % 2 === 0) paint(t);
-      for (const g of glows) g.material.color.setHSL((g.userData.u * 0.9 + t * 0.04) % 1, 0.9, 0.55);
-      lights[0].color.setHSL((0.1 + t * 0.04) % 1, 0.9, 0.55); lights[1].color.setHSL((0.8 + t * 0.04) % 1, 0.9, 0.55);
+      hue = (hue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1;
+      if (frameN++ % 2 === 0) paint(hue);
+      for (const g of glows) g.material.color.setHSL((g.userData.u * 0.9 + hue) % 1, 0.9, 0.55);
+      lights[0].color.setHSL((0.1 + hue) % 1, 0.9, 0.55); lights[1].color.setHSL((0.8 + hue) % 1, 0.9, 0.55);
       for (const b of bubbles) {   // bubbles rise from each bottom toward the top centre
         const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
         const p = curve.getPointAt(d.side ? 1 - d.u : d.u);
@@ -483,6 +486,16 @@ function snowTick(t, dt) {
   snow.geometry.attributes.position.needsUpdate = true;
 }
 
+// the owner's lighting: overall brightness, room light, cabinet lamp, colour light, glow (look.light)
+function applyLighting() {
+  const L = look.light || {}, style = fxStyle || '';
+  renderer.toneMappingExposure = (QUALITY[quality] && QUALITY[quality].game ? 1.25 : 1.05) * (L.bright ?? 1);
+  key.intensity = 1.4 * (L.room ?? 1); ambient.intensity = 0.6 * (L.room ?? 1);
+  lamp.intensity = (style.startsWith('dim') ? 1.6 : style.startsWith('classic') ? 4.5 : 3.4) * (L.lamp ?? 1);
+  fill.intensity = (style.startsWith('dim') ? 0.2 : 0.6) * (L.lamp ?? 1);
+  fx.traverse((o) => { if (o.isPointLight) { o.userData.base ??= o.intensity; o.intensity = o.userData.base * (L.color ?? 1); } });
+  if (hq) hq.bloom.strength = 0.15 * (L.glow ?? 1);
+}
 function setLights(style) {
   if (!LIGHT_SHOWS[style]) style = 'bubbler';
   const key = style + (style === 'bubbler' ? JSON.stringify(look.tube || {}) : '');
@@ -879,6 +892,7 @@ function applyLook(l) {
   if (cabinet) cabinet.visible = look.body !== false;   // the owner can hide the wooden cabinet (speed test)
   if (!look.follow) camFocusTarget = 0;
   setLights(l.lights);
+  applyLighting();
   setSnow(!!l.snow);
   setQualityPick(l.quality || 'auto');
   placePlates();
