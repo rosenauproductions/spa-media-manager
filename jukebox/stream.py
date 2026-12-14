@@ -42,6 +42,11 @@ def find_browser() -> str | None:
     if own and Path(own).exists():
         return own
     if sys.platform == "win32":
+        # the jukebox's own Chromium (install-windows.ps1); Edge refuses to run as SYSTEM
+        own_dir = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Jukebox" / "browsers"
+        mine = sorted(own_dir.glob("chromium-*/chrome-win*/chrome.exe"), reverse=True)
+        if mine:
+            return str(mine[0])
         for p in WINDOWS_BROWSERS:
             p = os.path.expandvars(p)
             if Path(p).exists():

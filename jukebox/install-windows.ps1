@@ -60,6 +60,14 @@ $VPy = Join-Path $Venv 'Scripts\python.exe'
 & $VPy -m pip install -r (Join-Path $App 'jukebox\requirements.txt') --quiet --disable-pip-version-check
 if ($LASTEXITCODE -ne 0) { throw 'Installing the Python packages failed (see above).' }
 
+# 3b. A browser of the jukebox's own for drawing the 3D on this PC's graphics card (Edge won't run
+#     under the SYSTEM account the jukebox uses). About 150 MB, downloaded once, then kept current.
+Say 'Getting the 3D browser (for "Draw the 3D on the media server")'
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $Dir 'browsers'
+& $VPy -m pip install playwright --quiet --disable-pip-version-check
+& $VPy -m playwright install chromium
+if ($LASTEXITCODE -ne 0) { Write-Host '  The 3D browser did not download; streaming will try Edge instead.' -ForegroundColor Yellow }
+
 # 4. Start with Windows, restart if it stops
 Say 'Setting it to start with Windows'
 $run = Join-Path $Dir 'run.cmd'
@@ -85,7 +93,8 @@ New-NetFirewallRule -DisplayName 'Jukebox brain' -Direction Inbound -Protocol TC
 # the 3D stream to the TV (Owner -> TV look -> "Draw the 3D on the media server") goes out through Edge or Chrome
 Get-NetFirewallRule -DisplayName 'Jukebox 3D stream' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 foreach ($b in @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
-                 "$env:ProgramFiles\Google\Chrome\Application\chrome.exe")) {
+                 "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") +
+          @(Get-ChildItem (Join-Path $Dir 'browsers') -Recurse -Filter chrome.exe -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
     if (Test-Path $b) { New-NetFirewallRule -DisplayName 'Jukebox 3D stream' -Direction Inbound -Program $b -Protocol UDP -Action Allow -Profile Any | Out-Null }
 }
 
