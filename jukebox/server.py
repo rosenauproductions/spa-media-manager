@@ -369,7 +369,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
-PLACES = ("cards", "now", "next", "join")   # flip cards, Now playing, Up next, the phone/QR box
+PLACES = ("cards", "now", "next", "join", "window", "front")   # cards, Now playing, Up next, QR box, streamed window, cabinet still
 QUALITIES = ("auto", "high", "medium", "game", "low", "still")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
 SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")

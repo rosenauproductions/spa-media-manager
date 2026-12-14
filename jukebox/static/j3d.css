@@ -38,7 +38,7 @@ kbd{font-family:inherit;border:1px solid rgba(255,255,255,.3);border-radius:.6vh
 .overlay.hidden{display:none}
 
 /* window-only streaming: the window video at the bottom, the cabinet still (with a hole) over it, the cards drawn on top */
-#backdrop{position:fixed;inset:0;width:100%;height:100%;display:none;z-index:1;pointer-events:none}
+#backdrop{position:fixed;inset:0;width:100%;height:100%;display:none;z-index:1;pointer-events:none;transform:var(--front-t,none);transform-origin:center}
 body.portal #backdrop{display:block}
-body.portal #stream{object-fit:fill;background:transparent;z-index:0}
+body.portal #stream{object-fit:fill;background:transparent;z-index:0;transform:var(--window-t,none);transform-origin:center}
 body.streaming.portal #gl{visibility:visible;z-index:2;background:transparent}

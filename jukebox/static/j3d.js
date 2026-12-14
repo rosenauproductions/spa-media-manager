@@ -1368,6 +1368,10 @@ function placePlates() {
     const el = document.querySelector(sel), p = pl[item] || {};
     if (el) el.style.transform = p.x || p.y || (p.s && p.s !== 1) ? `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})` : '';
   }
+  for (const item of ['window', 'front']) {   // the streamed window and the cabinet still, when only the window is sent
+    const p = pl[item] || {};
+    document.body.style.setProperty('--' + item + '-t', `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})`);
+  }
   cardsDirty = true;
 }
 
