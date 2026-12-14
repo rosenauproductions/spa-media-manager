@@ -42,3 +42,6 @@ kbd{font-family:inherit;border:1px solid rgba(255,255,255,.3);border-radius:.6vh
 body.portal #backdrop{display:block}
 body.portal #stream{object-fit:fill;background:transparent;z-index:0;transform:var(--window-t,none);transform-origin:center}
 body.streaming.portal #gl{visibility:visible;z-index:2;background:transparent}
+
+/* the 3D model credits are on the phone (Owner page), not on the TV */
+.credit{display:none}
