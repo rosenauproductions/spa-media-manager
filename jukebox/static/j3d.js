@@ -92,7 +92,7 @@ function cheap(m) {
   if (g) return g;
   if (m.userData.keep) {   // the disc labels: same printed-CD shader, cheap lighting
     g = new THREE.MeshLambertMaterial({ map: m.map });
-    g.onBeforeCompile = m.onBeforeCompile; g.customProgramCacheKey = () => 'disc-lambert';
+    g.onBeforeCompile = m.onBeforeCompile; g.customProgramCacheKey = () => 'disc-lambert'; g.clippingPlanes = m.clippingPlanes;
     gameSwap.set(m, g); return g;
   }
   shrink(m.map); shrink(m.emissiveMap);
@@ -945,6 +945,9 @@ const v2arm = new THREE.Group(); inside.add(v2arm);
 const Q_WHEEL = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1)));
 const Q_FRONT = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1));   // the disc faces you
 const v2 = { pos: new THREE.Vector3(), q: new THREE.Quaternion(), grip: 1 };
+// nothing of the wheel shows under the floor, even with the cabinet hidden
+const floorClip = [new THREE.Plane(new THREE.Vector3(0, 1, 0), -B.y0 + 0.0005)];
+if (V2) for (const m of [discEdge, discData, steel, darkSteel]) m.clippingPlanes = floorClip;
 if (V2) {
   tray.visible = false; tt2.visible = false; v2arm.visible = false;   // the same flat turntable and arm as version 1
   // the slot in the floor the wheel turns through
@@ -1075,6 +1078,7 @@ function buildWheel(albums) {
   discs = new THREE.InstancedMesh(geo, [discEdge, cap, discData], slots);
   discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   discs.castShadow = true; discs.frustumCulled = false;
+  discs.material[1].clippingPlanes = floorClip;
   wheel.add(discs);
   layoutWheel();
   loadArt(albums, cell);
@@ -1161,7 +1165,7 @@ let cabinet = null;
 function applyLook(l) {
   if (!l) return;
   Object.assign(look, l);
-  if (cabinet) cabinet.visible = look.body !== false;   // the owner can hide the wooden cabinet (speed test)
+  if (cabinet) cabinet.visible = showCabinet();   // the owner can hide the wooden cabinet (speed test, or the flat bezel)
   if (!look.follow) camFocusTarget = 0;
   setLights(l.lights);
   applyLighting();
@@ -1765,12 +1769,13 @@ function overlayCards() { return !!((look.ov && look.ov.on) || bezelOn()); }   /
 // ---------- a flat bezel round the screen (look.bezel), like Chris's drawing: a frame with a tab hanging
 // down in the middle of the top. One SVG path, so it costs the TV nothing to draw.
 function bezelOn() { return !!(look.bezel && look.bezel.on); }
+function showCabinet() { return look.body !== false && !bezelOn(); }   // the flat bezel replaces the 3D jukebox
 const bezelEl = document.createElement('div'); bezelEl.id = 'bezel';
 document.body.insertBefore(bezelEl, document.getElementById('gl').nextSibling);
 function placeBezel() {
   const on = bezelOn() && !core.render;
   document.body.classList.toggle('bezel', on);
-  try { nameplate.visible = look.body !== false && !bezelOn(); } catch (e) { /* not built yet */ }
+  try { nameplate.visible = showCabinet(); } catch (e) { /* not built yet */ }
   if (!on) { bezelEl.innerHTML = ''; return; }
   const z = look.bezel, W = 1920, H = 1080, f = (v, d) => (v ?? d) / 100;
   const L = W * f(z.side, 3), R = W - L, T = H * f(z.top, 12), Bm = H - H * f(z.bottom, 17);
@@ -1799,7 +1804,7 @@ function showOverlayCards() {
 window.J3D = { scene, v2arm, wheel, tt2, inside, get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
 $('credit').textContent = cab.credit;
 (async function () {
-  try { cabinet = await loadCabinet(); cabinet.visible = look.body !== false; } catch (e) { location.replace('/tv?look=classic'); return; }
+  try { cabinet = await loadCabinet(); cabinet.visible = showCabinet(); } catch (e) { location.replace('/tv?look=classic'); return; }
   window.J3D_OK = true;
   $('loading').classList.add('hidden');
   if (core.render) { document.body.classList.add('render'); setQualityPick('server'); await setupServerPicture(); serveStream(); serverDiag(); }
