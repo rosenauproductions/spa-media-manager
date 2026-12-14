@@ -1481,13 +1481,14 @@ function step(now, dt, draw) {   // move everything on by dt seconds and draw (d
   placeCards();
   if (core.render) { blackCards(portalOn() || overlayCards() || !!plateRec); book.visible = cardsOn && !plateRec; serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
   if (!core.render) plateTick();
-  const armSeen = plateRec ? [tt.visible, mech.visible, held.visible] : null;
-  if (plateRec) {   // recording the carousel: no arm, turntable or carried disc (the TV draws those)
-    tt.visible = mech.visible = held.visible = false;
+  const armSeen = plateRec ? [tt.visible, mech.visible, held.visible, cabinet ? cabinet.visible : false, nameplate.visible] : null;
+  if (plateRec) {   // recording the carousel: no arm, turntable or carried disc (the TV draws those), and never the cabinet
+    tt.visible = mech.visible = held.visible = nameplate.visible = false;
+    if (cabinet) cabinet.visible = false;
     if (plateRec.t0) { wheelPos = plateRec.kind === 'turn' ? ((now / 1000 - plateRec.t0) * plateRec.v * DTH) % (plateRec.P * DTH) : 0; layoutWheel(); }
   }
   if (draw) draw(); else if (hq && LEVELS[hqLevel].bloom) hq.render(); else renderer.render(scene, camera);   // without glow, straight to the screen (cheaper)
-  if (armSeen) [tt.visible, mech.visible, held.visible] = armSeen;
+  if (armSeen) { [tt.visible, mech.visible, held.visible] = armSeen; if (cabinet) cabinet.visible = armSeen[3]; nameplate.visible = armSeen[4]; }
 }
 
 // ---------- 3D drawn on the media server, sent here as video (jukebox/stream.py) ----------

@@ -13,7 +13,7 @@ import time
 from . import config
 
 # settings that don't change the recorded picture (the TV draws these on top)
-NOT_IN_VIDEO = {"place", "ov", "title", "bezel", "off", "quality", "stream", "stream_fast", "stream_size", "portal", "vplate", "follow"}
+NOT_IN_VIDEO = {"body", "place", "ov", "title", "bezel", "off", "quality", "stream", "stream_fast", "stream_size", "portal", "vplate", "follow"}
 KINDS = ("idle", "turn")
 _lock = threading.Lock()
 _job: dict | None = None
@@ -27,7 +27,6 @@ def folder():
 
 def look_hash(look: dict) -> str:
     keep = {k: v for k, v in (look or {}).items() if k not in NOT_IN_VIDEO}
-    keep["bezel_on"] = bool(((look or {}).get("bezel") or {}).get("on"))   # the frame hides the cabinet in the video
     return hashlib.sha1(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:12]
 
 
