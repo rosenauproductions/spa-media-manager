@@ -1,0 +1,19 @@
+{
+  "id": "jukebox",
+  "name": "Jukebox (3D)",
+  "icon": "\ud83c\udfb5",
+  "category": "Media",
+  "order": 85,
+  "description": "The 3D jukebox for the TV: plays your Jellyfin music, guests pick songs from their phones. Run setup again to update it; it also updates itself nightly at 4:45.",
+  "health": "http://127.0.0.1:8097/api/state",
+  "open": "http://192.168.68.127:8097/",
+  "installedIf": [
+    "{programdata}/Jukebox/run.cmd"
+  ],
+  "service": {
+    "windowsTask": "Jukebox Brain"
+  },
+  "setup": {
+    "windows": "setup/setup-jukebox.ps1"
+  }
+}
