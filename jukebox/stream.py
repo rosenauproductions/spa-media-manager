@@ -63,6 +63,8 @@ def browser_args(exe: str, url: str, size: str, profile: Path) -> list[str]:
             "--force-webrtc-ip-handling-policy=default"]
     if sys.platform == "win32":
         args.append("--use-angle=d3d11")     # the real graphics card (GTX 1060), not software drawing
+        args.append("--no-sandbox")          # the brain runs as SYSTEM, where the browser's sandbox won't start;
+        #                                      it only ever opens the jukebox's own page on this computer
     else:
         args += ["--no-sandbox", "--enable-unsafe-swiftshader"]
     return args + [url]
