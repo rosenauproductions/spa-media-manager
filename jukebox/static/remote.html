@@ -77,6 +77,11 @@
       <label>Picture sent to the TV <select id="lk-size"><option value="1280x720">720p</option><option value="1920x1080">1080p (sharper, needs good wifi)</option></select></label>
       <label class="check"><input id="lk-portal" type="checkbox"> Send only the window as video (the TV draws the cards and shows a still of the cabinet front)</label>
       <div id="stream-state" class="small dim"></div>
+      <h3>Selection cards</h3>
+      <label class="check"><input id="ov-on" type="checkbox"> Show the cards as a flat overlay the TV tilts (sharper, faster) instead of on the 3D cabinet</label>
+      <label class="field">Tilt back <span id="ov-tilt-v" class="dim"></span><input id="ov-tilt" type="range" min="-60" max="60" step="1"></label>
+      <label class="field">Turn sideways <span id="ov-turn-v" class="dim"></span><input id="ov-turn" type="range" min="-60" max="60" step="1"></label>
+      <label class="field">3D depth (smaller = stronger) <span id="ov-depth-v" class="dim"></span><input id="ov-depth" type="range" min="200" max="3000" step="50"></label>
       <h3>Bubble tubes</h3>
       <label class="field">Tube thickness <span id="tb-size-v" class="dim"></span><input id="tb-size" class="tb" data-k="size" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
       <label class="field">In from the sides <span id="tb-inset-v" class="dim"></span><input id="tb-inset" class="tb" data-k="inset" data-d="0.04" type="range" min="0" max="0.12" step="0.002"></label>

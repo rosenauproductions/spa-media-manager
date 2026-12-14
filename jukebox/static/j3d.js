@@ -1001,8 +1001,8 @@ async function showSelection(sel, dir) {
   await Promise.all(wins.map(async (w, i) => {
     paint(w.back, w, sel);
     await new Promise((r) => setTimeout(r, i * 90));
-    await tween(520, (k) => { w.flip.rotation.x = sign * Math.PI * k; });
-    paint(w.front, w, sel); w.flip.rotation.x = 0;
+    await tween(520, (k) => { w.flip.rotation.x = sign * Math.PI * k; cssFlip(w); });
+    paint(w.front, w, sel); w.flip.rotation.x = 0; cssFlip(w);
   }));
   flipping = false;
 }
@@ -1078,7 +1078,7 @@ function showState(st) {
   });
   if (!ol.children.length) { const li = document.createElement('li'); li.textContent = 'Shuffle. Pick something!'; ol.appendChild(li); }
   const d = st.display || {};
-  cardsOn = d.cards !== false; book.visible = cardsOn;
+  cardsOn = d.cards !== false; book.visible = cardsOn && !overlayCards(); showOverlayCards();
   applyLook(st.look);
   if (!core.render) wantStream(!!(st.look && st.look.stream));
   if (lastV !== null && d.v !== lastV) loadSelection(d.dir || 1);
@@ -1116,7 +1116,7 @@ function frame(now) {
       const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
       placeVideo();
       // only when something changed (a flip, a new page, a highlight), and only as big as the card strip
-      if (flipping || cardsDirty) { cardsDirty = false; cardsAt = now; placeCamera(now, dt); placeCards(); cardsOnly(); renderer.render(book, camera); }
+      if (!overlayCards() && (flipping || cardsDirty)) { cardsDirty = false; cardsAt = now; placeCamera(now, dt); placeCards(); cardsOnly(); renderer.render(book, camera); }
     }
     return;
   }
@@ -1137,7 +1137,7 @@ function frame(now) {
   if (carrying) heldFollow();
   placeCamera(now, dt);
   placeCards();
-  if (core.render) { blackCards(portalOn()); serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
+  if (core.render) { blackCards(portalOn() || overlayCards()); book.visible = cardsOn; serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
   if (hq && LEVELS[hqLevel].bloom) hq.render(); else renderer.render(scene, camera);   // without glow, straight to the screen (cheaper)
   if (core.render) { copyOut(); serverLevel(now); }
 }
@@ -1445,11 +1445,33 @@ function placePlates() {
     const el = document.querySelector(sel), p = pl[item] || {};
     if (el) el.style.transform = p.x || p.y || (p.s && p.s !== 1) ? `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})` : '';
   }
+  showOverlayCards();
   for (const item of ['window', 'front']) {   // the streamed window and the cabinet still, when only the window is sent
     const p = pl[item] || {};
     document.body.style.setProperty('--' + item + '-t', `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1})`);
   }
   cardsDirty = true;
+}
+
+// ---------- the cards as a flat overlay, like Now playing, tilted in 3D by the browser (look.ov) ----------
+// Cheap for old TVs (the browser turns a flat picture; no 3D drawing) and the text stays sharp.
+const ovEl = document.createElement('div'); ovEl.id = 'cards-ov';
+wins.forEach((w) => {
+  const cell = document.createElement('div'); cell.className = 'ov-win';
+  const flip = document.createElement('div'); flip.className = 'ov-flip';
+  w.front.c.className = 'ov-face'; w.back.c.className = 'ov-face ov-back';
+  flip.append(w.front.c, w.back.c); cell.appendChild(flip); ovEl.appendChild(cell);
+  w.el = flip;
+});
+document.body.appendChild(ovEl);
+function overlayCards() { return !!(look.ov && look.ov.on); }
+function cssFlip(w) { if (w.el && overlayCards()) w.el.style.transform = `rotateX(${-w.flip.rotation.x}rad)`; }
+function showOverlayCards() {
+  const on = overlayCards() && cardsOn && !core.render;
+  document.body.classList.toggle('ovcards', on);
+  if (!on) return;
+  const o = look.ov || {}, p = (look.place && look.place.cards) || {};
+  ovEl.style.transform = `translate(${p.x || 0}vw, ${p.y || 0}vh) scale(${p.s || 1}) perspective(${o.depth || 900}px) rotateX(${o.tilt ?? 25}deg) rotateY(${o.turn || 0}deg)`;
 }
 
 // ---------- go ----------

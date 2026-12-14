@@ -218,7 +218,7 @@
     $('cards-on').checked = s.cards !== false;
     const lk = s.look || {};
     $('lk-lights').value = lk.lights || 'bubbler'; $('lk-tilt').value = lk.tilt ?? 10; $('lk-side').value = lk.side ?? 0;
-    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-stream').checked = !!lk.stream; $('lk-fast').checked = !!lk.stream_fast; $('lk-size').value = lk.stream_size || '1280x720'; streamState(s.stream); $('lk-snow').checked = !!lk.snow; $('lk-body').checked = lk.body !== false; $('lk-portal').checked = lk.portal !== false; place = lk.place || {}; placeFields(); tubeFields(lk.tube || {}); lookLabels();
+    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-stream').checked = !!lk.stream; $('lk-fast').checked = !!lk.stream_fast; $('lk-size').value = lk.stream_size || '1280x720'; streamState(s.stream); $('lk-snow').checked = !!lk.snow; $('lk-body').checked = lk.body !== false; $('lk-portal').checked = lk.portal !== false; place = lk.place || {}; placeFields(); tubeFields(lk.tube || {}); const ov = lk.ov || {}; $('ov-on').checked = !!ov.on; $('ov-tilt').value = ov.tilt ?? 25; $('ov-turn').value = ov.turn ?? 0; $('ov-depth').value = ov.depth ?? 900; lookLabels();
     const cats = await api('/api/categories'), cs = $('cat'); cs.innerHTML = '';
     cats.forEach((c) => { const o = el('option', '', (c.kind === 'genre' ? 'Genre: ' : c.kind === 'playlist' ? 'Playlist: ' : '') + c.name); o.value = c.id; cs.appendChild(o); });
     cs.value = s.category;
@@ -275,6 +275,7 @@
   function lookLabels() {
     $('lk-tilt-v').textContent = $('lk-tilt').value + '°'; $('lk-side-v').textContent = $('lk-side').value + '°';
     $('lk-zoom-v').textContent = Math.round($('lk-zoom').value * 100) + '%';
+    $('ov-tilt-v').textContent = $('ov-tilt').value + '°'; $('ov-turn-v').textContent = $('ov-turn').value + '°'; $('ov-depth-v').textContent = $('ov-depth').value;
     const lf = +$('lk-lift').value; $('lk-lift-v').textContent = lf ? (lf > 0 ? 'up ' : 'down ') + Math.round(Math.abs(lf) * 500) : 'middle';
   }
   // bubble tubes: shape and bubbles
@@ -330,9 +331,9 @@
   function sendLook() {
     lookLabels(); clearTimeout(lookTimer);
     lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { lights: $('lk-lights').value, tilt: +$('lk-tilt').value,
-      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked, place, tube: tubeValues() } }).then((r) => streamState(r && r.stream))), 250);
+      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked, place, tube: tubeValues(), ov: { on: $('ov-on').checked, tilt: +$('ov-tilt').value, turn: +$('ov-turn').value, depth: +$('ov-depth').value } } }).then((r) => streamState(r && r.stream))), 250);
   }
-  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-lift', 'lk-follow', 'lk-snow', 'lk-quality', 'lk-stream', 'lk-fast', 'lk-size', 'lk-portal', 'lk-body'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
+  ['lk-lights', 'lk-tilt', 'lk-side', 'lk-zoom', 'lk-lift', 'lk-follow', 'lk-snow', 'lk-quality', 'lk-stream', 'lk-fast', 'lk-size', 'lk-portal', 'lk-body', 'ov-on', 'ov-tilt', 'ov-turn', 'ov-depth'].forEach((id) => { $(id).oninput = sendLook; $(id).onchange = sendLook; });
   $('lk-lights').addEventListener('change', () => { if ($('lk-lights').value === 'christmas') { $('lk-snow').checked = true; sendLook(); } });
   document.querySelectorAll('.lk-pre').forEach((b) => b.onclick = () => { $('lk-tilt').value = b.dataset.t; $('lk-side').value = b.dataset.s; $('lk-zoom').value = b.dataset.z; $('lk-lift').value = 0; sendLook(); });
   $('pin-go').onclick = safe(async () => { await post('/api/admin/login', { pin: $('pin').value }); $('pin').value = ''; loadOwner(); });

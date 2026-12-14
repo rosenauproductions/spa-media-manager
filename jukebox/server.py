@@ -445,6 +445,11 @@ def set_settings(body: dict = Body(...)):
                                 "y": round(max(-100, min(100, float(v.get("y", 0)))), 1),
                                 "s": round(max(0.4, min(2.5, float(v.get("s", 1)))), 2)}
             out["place"] = pl
+        if isinstance(lk.get("ov"), dict):   # selection cards as a tilted overlay
+            o = lk["ov"]
+            out["ov"] = {"on": bool(o.get("on")), "tilt": round(max(-60, min(60, float(o.get("tilt", 25)))), 1),
+                         "turn": round(max(-60, min(60, float(o.get("turn", 0)))), 1),
+                         "depth": round(max(200, min(3000, float(o.get("depth", 900)))))}
         if isinstance(lk.get("tube"), dict):   # bubble tube shape and bubbles
             tb = {}
             for k, lo, hi in (("size", 0.3, 3), ("inset", 0, 0.12), ("low", -0.1, 0.15), ("back", 0, 1), ("lean", -20, 20),
