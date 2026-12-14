@@ -121,6 +121,7 @@
       <p class="small dim">Bigger CDs make the wheel, turntable and arm grow with them; it all stays inside the cabinet (the sliders stop where it would no longer fit).</p>
       <label class="field">CD size <span id="rg-s-v" class="dim"></span><input id="rg-s" class="rg" data-k="s" data-d="1" type="range" min="0.4" max="1.6" step="0.01"></label>
       <label class="field">Wheel size (smaller wheel = room for bigger CDs) <span id="rg-w-v" class="dim"></span><input id="rg-w" class="rg" data-k="w" data-d="1" type="range" min="0.6" max="1.2" step="0.01"></label>
+      <label class="field">Push the wheel back from the turntable <span id="rg-back-v" class="dim"></span><input id="rg-back" class="rg" data-k="back" data-d="0" type="range" min="0" max="0.15" step="0.002"></label>
       <label class="field">Sink the wheel under the floor <span id="rg-sink-v" class="dim"></span><input id="rg-sink" class="rg" data-k="sink" data-d="0" type="range" min="0" max="0.12" step="0.002"></label>
       <label class="field">Left / right <span id="rg-x-v" class="dim"></span><input id="rg-x" class="rg" data-k="x" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
       <label class="field">Up / down <span id="rg-y-v" class="dim"></span><input id="rg-y" class="rg" data-k="y" data-d="0" type="range" min="-0.3" max="0.3" step="0.005"></label>
@@ -144,6 +145,13 @@
       <label class="field">Top tab depth <span id="bz-tabd-v" class="dim"></span><input id="bz-tabd" class="bz" data-k="tabd" data-d="8" type="range" min="0" max="25" step="0.25"></label>
       <label class="field">Round corners <span id="bz-round-v" class="dim"></span><input id="bz-round" class="bz" data-k="round" data-d="2" type="range" min="0" max="10" step="0.25"></label>
       <label class="field">Edge line thickness <span id="bz-line-v" class="dim"></span><input id="bz-line" class="bz" data-k="line" data-d="4" type="range" min="0" max="20" step="0.5"></label>
+      <h3>Title</h3>
+      <label class="check"><input id="ti-on" type="checkbox"> Show the title as a flat overlay (on the bezel's top tab)</label>
+      <label class="field">Text (blank = the jukebox name) <input id="ti-text" maxlength="40"></label>
+      <label>Colour <input id="ti-color" type="color" value="#f3e2b8"></label>
+      <label class="field">Size <span id="ti-size-v" class="dim"></span><input id="ti-size" class="ti" data-k="size" data-d="6" type="range" min="2" max="20" step="0.25"></label>
+      <label class="field">Left / right <span id="ti-x-v" class="dim"></span><input id="ti-x" class="ti" data-k="x" data-d="0" type="range" min="-50" max="50" step="0.25"></label>
+      <label class="field">Up / down <span id="ti-y-v" class="dim"></span><input id="ti-y" class="ti" data-k="y" data-d="0" type="range" min="-20" max="100" step="0.25"></label>
       <h3>Bubble tubes</h3>
       <label class="field">Tube thickness <span id="tb-size-v" class="dim"></span><input id="tb-size" class="tb" data-k="size" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
       <label class="field">In from the sides <span id="tb-inset-v" class="dim"></span><input id="tb-inset" class="tb" data-k="inset" data-d="0.04" type="range" min="0" max="0.12" step="0.002"></label>

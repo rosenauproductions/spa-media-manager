@@ -444,10 +444,19 @@ def set_settings(body: dict = Body(...)):
                 if isinstance(bz.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", bz[k]):
                     o[k] = bz[k]
             out["bezel"] = o
+        if isinstance(lk.get("title"), dict):   # the jukebox title as a flat overlay
+            tt = lk["title"]
+            o = {"on": bool(tt.get("on")), "text": str(tt.get("text") or "")[:40],
+                 "size": round(max(2, min(20, float(tt.get("size", 6)))), 2),
+                 "x": round(max(-50, min(50, float(tt.get("x", 0)))), 2), "y": round(max(-20, min(100, float(tt.get("y", 0)))), 2)}
+            if isinstance(tt.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", tt["color"]):
+                o["color"] = tt["color"]
+            out["title"] = o
         if isinstance(lk.get("rig"), dict):   # size and place of the whole changer
             rg = lk["rig"]
             out["rig"] = {"s": round(max(0.4, min(1.6, float(rg.get("s", 1)))), 3),
                           "w": round(max(0.6, min(1.2, float(rg.get("w", 1)))), 3), "sink": round(max(0, min(0.12, float(rg.get("sink", 0)))), 3),
+                          "back": round(max(0, min(0.15, float(rg.get("back", 0)))), 3),
                           **{k: round(max(-0.3, min(0.3, float(rg.get(k, 0)))), 3) for k in ("x", "y", "z")}}
         if lk.get("changer") in ("v1", "v2"):   # track loop, or the vertical wheel
             out["changer"] = lk["changer"]

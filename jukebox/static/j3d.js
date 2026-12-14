@@ -332,7 +332,6 @@ const LIGHT_SHOWS = {
       hue = (hue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1;
       if (frameN++ % 2 === 0) paint(hue);
       for (const g of glows) g.material.color.setHSL((g.userData.u * 0.9 + hue) % 1, 0.9, 0.55);
-      if (archTick) archTick(t, dt, hue);
       lights[0].color.setHSL((0.1 + hue) % 1, 0.9, 0.55); lights[1].color.setHSL((0.8 + hue) % 1, 0.9, 0.55);
       for (const b of bubbles) {   // bubbles rise from each bottom toward the top centre
         const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
@@ -929,9 +928,9 @@ function swapTo(albumId) {
 // so its loop is as long as the library needs.
 // The owner can make the wheel smaller than the discs need (look.rig.w) and sink it deeper (look.rig.sink),
 // so bigger CDs still fit in the cabinet: WR, DTH, WC.y and TOP change at run time (shapeWheel).
-const WR0 = 0.17, WC0Y = B.y0 - 0.015;
+const WR0 = 0.17, WC0Y = B.y0 - 0.015, WC0Z = PIV.z - 0.012;
 let WR = WR0;                                      // wheel radius to the disc centres
-const WC = new THREE.Vector3(mid.x, WC0Y, PIV.z - 0.012);   // the axle, just under the floor, behind the arm's pivot
+const WC = new THREE.Vector3(mid.x, WC0Y, WC0Z);   // the axle, just under the floor, behind the arm's pivot
 let DTH = 0.0065 / WR;                             // angle between neighbouring discs (a little air between them)
 const TT2 = new THREE.Vector3(mid.x, B.y0 + RD + 0.03, B.zf - 0.06);           // upright turntable, in front
 const TOP = new THREE.Vector3(WC.x, WC.y + WR, WC.z);                         // pick-up point
@@ -1015,6 +1014,8 @@ function shapeWheel() {   // wheel size and how deep it sits under the floor (lo
   const r = look.rig || {}, w = THREE.MathUtils.clamp(r.w ?? 1, 0.6, 1.2); let sink = THREE.MathUtils.clamp(r.sink ?? 0, 0, 0.12);
   const oldD = DTH;
   WR = WR0 * w;
+  const back = THREE.MathUtils.clamp(r.back ?? 0, 0, 0.15);   // pushed back from the turntable and arm
+  WC.z = WC0Z - back; wheelBody.position.z = -back; slotG.position.z = -back;
   sink = Math.min(sink, WR - 0.015 - RD * 0.6);   // the top disc must still stand well above the floor
   DTH = 0.0065 / WR; WC.y = WC0Y - sink; TOP.set(WC.x, WC.y + WR, WC.z);
   wheelPos *= DTH / oldD; wheelLoop = Math.max(N * DTH, 2 * Math.PI);
@@ -1024,15 +1025,15 @@ function shapeWheel() {   // wheel size and how deep it sits under the floor (lo
   layoutWheel();
 }
 // ---------- a big round bubble tube arching over the CD wheel (look.tube.arch, athick) ----------
-let archKey = '', archTick = null;
+let archKey = '', archTick = null, archHue = 0;
 function buildArch() {
   const T = look.tube || {}, a = +T.arch || 0, sc = rig.scale.x;
-  const key = [V2, a, T.athick, T.bubbles, T.bsize, T.bspeed, WR, WC.y, sc, rig.position.x, rig.position.y, fxStyle].join();
+  const key = [V2, a, T.athick, T.bubbles, T.bsize, T.bspeed, WR, WC.y, WC.z, sc, rig.position.x, rig.position.y].join();
   if (key === archKey) return;
   archKey = key; archTick = null;
   archG.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   archG.clear();
-  if (!V2 || !a || !(fxStyle || '').startsWith('bubbler')) return;
+  if (!V2 || !a) return;   // with any light show
   const th = 0.012 * (T.athick || 1), M = 0.006;
   // keep it in the cabinet: the box as the rig sees it (the rig is scaled and moved)
   const y1 = (B.y1 - M - rig.position.y) / sc, x0 = (B.x0 + M - rig.position.x) / sc, x1 = (B.x1 - M - rig.position.x) / sc;
@@ -1362,7 +1363,7 @@ function showNowText(now) {
 let lastV = null;
 let shownName = null;
 function showState(st) {
-  if (st.name !== shownName) { shownName = st.name; setName(st.name); }
+  if (st.name !== shownName) { shownName = st.name; setName(st.name); placeTitle(); }
   const ol = $('upnext'); ol.innerHTML = '';
   (st.line || []).slice(0, 4).forEach((r) => {
     const li = document.createElement('li');
@@ -1425,6 +1426,7 @@ function frame(now) {
   const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
   if (spinning && held.visible && !offFx('spin')) { spinAngle += dt * 8; held.rotation.set(0, spinAngle, 0); platter.rotation.y = spinAngle; }
   if (fxTick && !offFx('show')) fxTick(now / 1000, dt);
+  if (archTick && !offFx('show')) { archHue = (archHue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1; archTick(now / 1000, dt, archHue); }
   snowTick(now / 1000, dt);
   readerLight.material.color.set(spinning && !core.audio.paused ? 0xff3b30 : 0x441010);
   poseArm();
@@ -1740,7 +1742,7 @@ function placeVideo() {   // the video goes exactly where the server cut it from
 }
 // the owner moves and resizes what the TV draws itself: Now playing, Up next, the phone box
 function placePlates() {
-  placeBezel();
+  placeBezel(); placeTitle();
   const pl = look.place || {};
   for (const [item, sel] of [['now', '.now-plate'], ['next', '.next-plate'], ['join', '.join-plate']]) {
     const el = document.querySelector(sel), p = pl[item] || {};
@@ -1769,6 +1771,20 @@ function overlayCards() { return !!((look.ov && look.ov.on) || bezelOn()); }   /
 // ---------- a flat bezel round the screen (look.bezel), like Chris's drawing: a frame with a tab hanging
 // down in the middle of the top. One SVG path, so it costs the TV nothing to draw.
 function bezelOn() { return !!(look.bezel && look.bezel.on); }
+// ---------- the title as a flat overlay (look.title): sits on the bezel's top tab unless moved ----------
+const titleEl = document.createElement('div'); titleEl.id = 'title-ov';
+document.body.appendChild(titleEl);
+function placeTitle() {
+  const t = look.title || {}, on = !!t.on && !core.render;
+  document.body.classList.toggle('titled', on);
+  if (!on) return;
+  const z = bezelOn() ? look.bezel : null;
+  const y0 = z ? ((z.top ?? 12) + (z.tabd ?? 8)) / 2 : 8;   // the middle of the tab
+  titleEl.textContent = (t.text || shownName || 'Jukebox').toUpperCase();
+  titleEl.style.color = /^#[0-9a-f]{6}$/i.test(t.color || '') ? t.color : '#f3e2b8';
+  titleEl.style.fontSize = (t.size || 6) + 'vh';
+  titleEl.style.transform = `translate(calc(-50% + ${t.x || 0}vw), calc(-50% + ${y0 + (t.y || 0)}vh))`;
+}
 function showCabinet() { return look.body !== false && !bezelOn(); }   // the flat bezel replaces the 3D jukebox
 const bezelEl = document.createElement('div'); bezelEl.id = 'bezel';
 document.body.insertBefore(bezelEl, document.getElementById('gl').nextSibling);

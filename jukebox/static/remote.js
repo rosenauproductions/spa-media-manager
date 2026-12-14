@@ -218,7 +218,7 @@
     $('cards-on').checked = s.cards !== false;
     const lk = s.look || {};
     $('lk-lights').value = lk.lights || 'bubbler'; $('lk-tilt').value = lk.tilt ?? 10; $('lk-side').value = lk.side ?? 0;
-    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-changer').value = lk.changer || 'v2'; $('lk-stream').checked = !!lk.stream; $('lk-fast').checked = !!lk.stream_fast; $('lk-size').value = lk.stream_size || '1280x720'; streamState(s.stream); $('lk-snow').checked = !!lk.snow; $('lk-body').checked = lk.body !== false; $('lk-portal').checked = lk.portal !== false; place = lk.place || {}; placeFields(); tubeFields(lk.tube || {}); lightFields(lk.light || {}); rigFields(lk.rig || {}); bezelFields(lk.bezel || {}); offFields(lk.off || {}); const ov = lk.ov || {}; $('ov-on').checked = !!ov.on; $('ov-flat').checked = !!ov.flat; $('ov-tilt').value = ov.tilt ?? 25; $('ov-turn').value = ov.turn ?? 0; $('ov-depth').value = ov.depth ?? 900; lookLabels();
+    $('lk-zoom').value = lk.zoom ?? 1; $('lk-lift').value = lk.lift ?? 0; $('lk-follow').checked = !!lk.follow; $('lk-quality').value = lk.quality || 'auto'; $('lk-changer').value = lk.changer || 'v2'; $('lk-stream').checked = !!lk.stream; $('lk-fast').checked = !!lk.stream_fast; $('lk-size').value = lk.stream_size || '1280x720'; streamState(s.stream); $('lk-snow').checked = !!lk.snow; $('lk-body').checked = lk.body !== false; $('lk-portal').checked = lk.portal !== false; place = lk.place || {}; placeFields(); tubeFields(lk.tube || {}); lightFields(lk.light || {}); rigFields(lk.rig || {}); bezelFields(lk.bezel || {}); titleFields(lk.title || {}); offFields(lk.off || {}); const ov = lk.ov || {}; $('ov-on').checked = !!ov.on; $('ov-flat').checked = !!ov.flat; $('ov-tilt').value = ov.tilt ?? 25; $('ov-turn').value = ov.turn ?? 0; $('ov-depth').value = ov.depth ?? 900; lookLabels();
     const cats = await api('/api/categories'), cs = $('cat'); cs.innerHTML = '';
     cats.forEach((c) => { const o = el('option', '', (c.kind === 'genre' ? 'Genre: ' : c.kind === 'playlist' ? 'Playlist: ' : '') + c.name); o.value = c.id; cs.appendChild(o); });
     cs.value = s.category;
@@ -291,7 +291,7 @@
   const rigInputs = () => [...document.querySelectorAll('input.rg')];
   function rigFields(r) { rigInputs().forEach((i) => { i.value = r[i.dataset.k] ?? i.dataset.d; }); rigLabels(); }
   function rigValues() { const r = {}; rigInputs().forEach((i) => { r[i.dataset.k] = +i.value; }); return r; }
-  function rigLabels() { rigInputs().forEach((i) => { const v = +i.value; $('rg-' + i.dataset.k + '-v').textContent = i.dataset.k === 's' || i.dataset.k === 'w' ? Math.round(v * 100) + '%' : i.dataset.k === 'sink' ? Math.round(v * 1000) + ' mm' : (v > 0 ? '+' : '') + Math.round(v * 100); }); }
+  function rigLabels() { rigInputs().forEach((i) => { const v = +i.value; $('rg-' + i.dataset.k + '-v').textContent = i.dataset.k === 's' || i.dataset.k === 'w' ? Math.round(v * 100) + '%' : i.dataset.k === 'sink' || i.dataset.k === 'back' ? Math.round(v * 1000) + ' mm' : (v > 0 ? '+' : '') + Math.round(v * 100); }); }
   rigInputs().forEach((i) => { i.oninput = () => { rigLabels(); sendLook(); }; });
   $('rg-reset').onclick = () => { rigFields({}); sendLook(); };
   // lighting: every slider is a multiplier, 1 = as made
@@ -354,13 +354,18 @@
   function sendLook() {
     lookLabels(); clearTimeout(lookTimer);
     lookTimer = setTimeout(safe(() => post('/api/admin/settings', { look: { lights: $('lk-lights').value, tilt: +$('lk-tilt').value,
-      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, changer: $('lk-changer').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked, place, tube: tubeValues(), light: lightValues(), rig: rigValues(), bezel: bezelValues(), off: offValues(), ov: { on: $('ov-on').checked, flat: $('ov-flat').checked, tilt: +$('ov-tilt').value, turn: +$('ov-turn').value, depth: +$('ov-depth').value } } }).then((r) => streamState(r && r.stream))), 250);
+      side: +$('lk-side').value, zoom: +$('lk-zoom').value, lift: +$('lk-lift').value, follow: $('lk-follow').checked, snow: $('lk-snow').checked, body: $('lk-body').checked, quality: $('lk-quality').value, changer: $('lk-changer').value, stream: $('lk-stream').checked, stream_fast: $('lk-fast').checked, stream_size: $('lk-size').value, portal: $('lk-portal').checked, place, tube: tubeValues(), light: lightValues(), rig: rigValues(), bezel: bezelValues(), title: titleValues(), off: offValues(), ov: { on: $('ov-on').checked, flat: $('ov-flat').checked, tilt: +$('ov-tilt').value, turn: +$('ov-turn').value, depth: +$('ov-depth').value } } }).then((r) => streamState(r && r.stream))), 250);
   }
   const bzInputs = () => [...document.querySelectorAll('input.bz')];
   function bezelLabels() { bzInputs().forEach((i) => { $('bz-' + i.dataset.k + '-v').textContent = i.dataset.k === 'line' ? (+i.value) + ' px' : (+i.value) + '%'; }); }
   function bezelFields(z) { $('bz-on').checked = !!z.on; $('bz-color').value = z.color || '#1a1a1e'; $('bz-edge').value = z.edge || '#c8c8d0'; bzInputs().forEach((i) => { i.value = z[i.dataset.k] ?? i.dataset.d; }); bezelLabels(); }
   function bezelValues() { const z = { on: $('bz-on').checked, color: $('bz-color').value, edge: $('bz-edge').value }; bzInputs().forEach((i) => { z[i.dataset.k] = +i.value; }); return z; }
   [...bzInputs(), $('bz-on'), $('bz-color'), $('bz-edge')].forEach((i) => { i.oninput = () => { bezelLabels(); sendLook(); }; i.onchange = i.oninput; });
+  const tiInputs = () => [...document.querySelectorAll('input.ti')];
+  function titleLabels() { tiInputs().forEach((i) => { $('ti-' + i.dataset.k + '-v').textContent = (+i.value).toFixed(2).replace(/\.?0+$/, ''); }); }
+  function titleFields(t) { $('ti-on').checked = !!t.on; $('ti-text').value = t.text || ''; $('ti-color').value = t.color || '#f3e2b8'; tiInputs().forEach((i) => { i.value = t[i.dataset.k] ?? i.dataset.d; }); titleLabels(); }
+  function titleValues() { const t = { on: $('ti-on').checked, text: $('ti-text').value, color: $('ti-color').value }; tiInputs().forEach((i) => { t[i.dataset.k] = +i.value; }); return t; }
+  [...tiInputs(), $('ti-on'), $('ti-text'), $('ti-color')].forEach((i) => { i.oninput = () => { titleLabels(); sendLook(); }; i.onchange = i.oninput; });
   const offBoxes = () => [...document.querySelectorAll('#off-list input[data-off]')];
   // ticked = the effect is on; look.off lists the ones switched off
   function offFields(o) { offBoxes().forEach((b) => { b.checked = !o[b.dataset.off]; }); }
