@@ -1114,7 +1114,7 @@ function frame(now) {
   placeCamera(now, dt);
   placeCards();
   if (core.render) blackCards(portalOn());   // a TV getting only the window draws its own cards: leave black windows for them
-  if (hq) hq.render(); else renderer.render(scene, camera);
+  if (hq && LEVELS[hqLevel].bloom) hq.render(); else renderer.render(scene, camera);   // without glow, straight to the screen (cheaper)
   if (core.render) { copyOut(); serverLevel(now); }
 }
 
@@ -1250,8 +1250,8 @@ function serverDiag() {
 
 // ---------- the media server's picture: drawn bigger and shrunk (smooth edges), sharper textures and shadows,
 // a soft glow on the lights. If it can't keep 30 frames a second it steps down a level by itself.
-const LEVELS = [{ ss: 1.5, bloom: true, name: 'extra sharp, glow' }, { ss: 1.25, bloom: true, name: 'sharp, glow' },
-  { ss: 1, bloom: true, name: 'glow' }, { ss: 1, bloom: false, name: 'plain' }];
+const LEVELS = [{ ss: 1.5, bloom: true, shadow: 2048, name: 'extra sharp, glow' }, { ss: 1.25, bloom: true, shadow: 2048, name: 'sharp, glow' },
+  { ss: 1.25, bloom: false, shadow: 1024, name: 'sharp' }, { ss: 1, bloom: false, shadow: 1024, name: 'plain' }];
 let hqLevel = 0, hqSince = 0;
 async function setupServerPicture() {
   try {
@@ -1264,12 +1264,11 @@ async function setupServerPicture() {
     composer.addPass(new RenderPass(scene, camera)); composer.addPass(bloom); composer.addPass(new OutputPass());
     hq = { composer, bloom, render() { composer.render(); } };
   } catch (e) { console.error('server picture', e); }
-  lamp.shadow.mapSize.set(2048, 2048); if (lamp.shadow.map) { lamp.shadow.map.dispose(); lamp.shadow.map = null; }
   sharpenTextures();
   setLevel(0);
 }
 function sharpenTextures() {
-  const max = renderer.capabilities.getMaxAnisotropy();
+  const max = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   scene.traverse((o) => {
     if (!o.isMesh) return;
     (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'].forEach((k) => {
@@ -1283,6 +1282,7 @@ function setLevel(n) {
   const L = LEVELS[n];
   serverSS = L.ss;
   if (hq) hq.bloom.enabled = L.bloom;
+  if (lamp.shadow.mapSize.x !== L.shadow) { lamp.shadow.mapSize.set(L.shadow, L.shadow); if (lamp.shadow.map) { lamp.shadow.map.dispose(); lamp.shadow.map = null; } }
   resize();
 }
 function serverLevel(now) {
