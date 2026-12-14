@@ -28,7 +28,10 @@ const CABINETS = {
 const cab = CABINETS.w412;
 // v2: the vertical wheel changer (like the real one in Chris's photo); v1: the track loop. Switching reloads the page.
 const V2 = (() => { try { return localStorage.getItem('jbLayout') !== 'v1'; } catch (e) { return true; } })();   // v2 is the default
-const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
+// the owner sets these from a phone. A TV starts with the look it had last time, so it never flashes the old jukebox.
+const LOOK_SAVED = /[?&](render|preview)=/.test(location.search) ? null : (() => { try { return JSON.parse(localStorage.getItem('jbLook') || 'null'); } catch (e) { return null; } })();
+const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto', ...(LOOK_SAVED || {}) };
+let lookArrived = !!LOOK_SAVED;
 const B = cab.box;
 
 // ---------- renderer, scene, camera ----------
@@ -1382,6 +1385,8 @@ function showState(st) {
   const d = st.display || {};
   cardsOn = d.cards !== false; book.visible = cardsOn && !overlayCards(); showOverlayCards();
   applyLook(editLook || st.look);
+  if (!core.render && !core.preview && st.look) { try { localStorage.setItem('jbLook', JSON.stringify(st.look)); } catch (e) { /* full */ } }
+  if (!lookArrived) { lookArrived = true; if (window.J3D_OK) $('loading').classList.add('hidden'); }
   if (!core.render && !core.preview) {
     wantStream(!!(st.look && st.look.stream));
     // the media server restarts its drawing when its size or card changes: connect again soon, not after the slow retries
@@ -1973,7 +1978,9 @@ $('credit').textContent = cab.credit;
 (async function () {
   try { cabinet = await loadCabinet(); cabinet.visible = showCabinet(); } catch (e) { location.replace('/tv?look=classic'); return; }
   window.J3D_OK = true;
-  $('loading').classList.add('hidden');
+  if (LOOK_SAVED && !editLook) applyLook(LOOK_SAVED);   // bezel, title, places as last time, before the brain answers
+  if (lookArrived) $('loading').classList.add('hidden');   // else when the brain's look comes (showState)
+  setTimeout(() => $('loading').classList.add('hidden'), 10000);
   if (core.render) { document.body.classList.add('render'); setQualityPick('server'); await setupServerPicture(); serveStream(); serverDiag(); }
   requestAnimationFrame(frame);
   core.start({
