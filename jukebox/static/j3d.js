@@ -26,6 +26,7 @@ const CABINETS = {
   },
 };
 const cab = CABINETS.w412;
+const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
 const B = cab.box;
 
 // ---------- renderer, scene, camera ----------
@@ -268,17 +269,18 @@ const fx = new THREE.Group(); inside.add(fx);
 let fxStyle = null, fxTick = null;
 const FX_Z = B.zf - 0.035;
 // a path up the left side, across the top with round corners, down the right side
-function archCurve(inset, yb, z, back) {
+function archCurve(inset, yb, z, back, lean = 0) {
   const xl = B.x0 + inset, xr = B.x1 - inset, yt = B.y1 - inset, r = 0.04;
+  const out = (y) => (yt - r - y) * Math.tan(lean * Math.PI / 180);   // lean: the legs splay out toward the bottom
   const pts = [];
   // back: the tube comes from the back of the case along the floor corner, bends up at the front
-  if (back) for (let zz = back; zz < z - r; zz += 0.03) pts.push(new THREE.Vector3(xl, yb, zz));
-  for (let y = yb; y < yt - r; y += 0.02) pts.push(new THREE.Vector3(xl, y, z));
+  if (back) for (let zz = back; zz < z - r; zz += 0.03) pts.push(new THREE.Vector3(xl - out(yb), yb, zz));
+  for (let y = yb; y < yt - r; y += 0.02) pts.push(new THREE.Vector3(xl - out(y), y, z));
   for (let k = 0; k <= 6; k++) { const a = Math.PI - (k / 6) * Math.PI / 2; pts.push(new THREE.Vector3(xl + r + r * Math.cos(a), yt - r + r * Math.sin(a), z)); }
   for (let x = xl + r + 0.02; x < xr - r; x += 0.03) pts.push(new THREE.Vector3(x, yt, z));
   for (let k = 0; k <= 6; k++) { const a = Math.PI / 2 - (k / 6) * Math.PI / 2; pts.push(new THREE.Vector3(xr - r + r * Math.cos(a), yt - r + r * Math.sin(a), z)); }
-  for (let y = yt - r - 0.02; y >= yb; y -= 0.02) pts.push(new THREE.Vector3(xr, y, z));
-  if (back) for (let zz = z - r; zz >= back; zz -= 0.03) pts.push(new THREE.Vector3(xr, yb, zz));
+  for (let y = yt - r - 0.02; y >= yb; y -= 0.02) pts.push(new THREE.Vector3(xr + out(y), y, z));
+  if (back) for (let zz = z - r; zz >= back; zz -= 0.03) pts.push(new THREE.Vector3(xr + out(yb), yb, zz));
   return new THREE.CatmullRomCurve3(pts, false, 'centripetal');
 }
 function tubeColors(geo, segs, radial, colorAt) {
@@ -301,17 +303,22 @@ function addLights(colors) {
 }
 const LIGHT_SHOWS = {
   bubbler() {   // Wurlitzer-style bubble tubes: a color wheel turns behind them, bubbles rise
-    const curve = archCurve(0.04, B.y0 + 0.012, FX_Z, B.zb + 0.02), segs = 320, radial = 10;   // through the case, from the back
-    const geo = new THREE.TubeGeometry(curve, segs, 0.014, radial, false);
+    // the owner shapes the tubes (look.tube): thickness, in from the sides, bottom height, how far back, lean
+    const T = look.tube || {}, depth = T.back ?? 1;
+    const back = depth > 0.02 ? FX_Z - (FX_Z - (B.zb + 0.02)) * depth : null;
+    const curve = archCurve(T.inset ?? 0.04, B.y0 + 0.012 + (T.low || 0), FX_Z, back, T.lean || 0), segs = 320, radial = 10;
+    const geo = new THREE.TubeGeometry(curve, segs, 0.014 * (T.size || 1), radial, false);
     const paint = tubeColors(geo, segs, radial, (u, t, c) => c.setHSL((u * 0.9 + t * 0.04) % 1, 0.95, 0.56));
     fx.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
     const glows = [];
     for (let u = 0; u <= 1; u += 0.025) { const g = glow(0xffffff, 0.1, 0.4); g.position.copy(curve.getPointAt(u)); g.userData.u = u; fx.add(g); glows.push(g); }
     const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
     const bubbles = [];
-    for (let k = 0; k < 34; k++) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.004 + Math.random() * 0.003, 8, 6), bubbleMat);
-      b.userData = { u: Math.random() * 0.5, sp: 0.03 + Math.random() * 0.03, side: k % 2, ph: Math.random() * 6 };
+    // bubbles: how many, how big, how fast (look.tube.bubbles / bsize / bspeed)
+    const nB = Math.round(T.bubbles ?? 34), bs = T.bsize || 1, bv = T.bspeed || 1;
+    for (let k = 0; k < nB; k++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry((0.004 + Math.random() * 0.003) * bs, 8, 6), bubbleMat);
+      b.userData = { u: Math.random() * 0.5, sp: (0.03 + Math.random() * 0.03) * bv, side: k % 2, ph: Math.random() * 6 };
       fx.add(b); bubbles.push(b);
     }
     const lights = addLights([0xff4060, 0x40a0ff]);
@@ -478,8 +485,9 @@ function snowTick(t, dt) {
 
 function setLights(style) {
   if (!LIGHT_SHOWS[style]) style = 'bubbler';
-  if (style === fxStyle) return;
-  fxStyle = style; fxTick = null; trainTick = null;
+  const key = style + (style === 'bubbler' ? JSON.stringify(look.tube || {}) : '');
+  if (key === fxStyle) return;
+  fxStyle = key; fxTick = null; trainTick = null;
   $('credit').textContent = cab.credit;
   fx.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   fx.clear();
@@ -863,7 +871,6 @@ function swapTo(albumId) {
 
 // ---------- camera: stays put; moves closer while the arm works only if the owner turns that on ----------
 let camFocus = 0, camFocusTarget = 0, cardsOn = true;
-const look = { tilt: 10, side: 0, zoom: 1, lift: 0, follow: false, quality: 'auto' };   // the owner sets these from a phone
 function focus(on) { camFocusTarget = on && look.follow ? 1 : 0; }
 let cabinet = null;
 function applyLook(l) {

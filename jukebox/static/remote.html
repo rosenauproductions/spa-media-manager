@@ -77,6 +77,16 @@
       <label>Picture sent to the TV <select id="lk-size"><option value="1280x720">720p</option><option value="1920x1080">1080p (sharper, needs good wifi)</option></select></label>
       <label class="check"><input id="lk-portal" type="checkbox"> Send only the window as video (the TV draws the cards and shows a still of the cabinet front)</label>
       <div id="stream-state" class="small dim"></div>
+      <h3>Bubble tubes</h3>
+      <label class="field">Tube thickness <span id="tb-size-v" class="dim"></span><input id="tb-size" class="tb" data-k="size" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
+      <label class="field">In from the sides <span id="tb-inset-v" class="dim"></span><input id="tb-inset" class="tb" data-k="inset" data-d="0.04" type="range" min="0" max="0.12" step="0.002"></label>
+      <label class="field">Bottom height <span id="tb-low-v" class="dim"></span><input id="tb-low" class="tb" data-k="low" data-d="0" type="range" min="-0.1" max="0.15" step="0.005"></label>
+      <label class="field">How far back through the case <span id="tb-back-v" class="dim"></span><input id="tb-back" class="tb" data-k="back" data-d="1" type="range" min="0" max="1" step="0.05"></label>
+      <label class="field">Lean of the sides <span id="tb-lean-v" class="dim"></span><input id="tb-lean" class="tb" data-k="lean" data-d="0" type="range" min="-20" max="20" step="1"></label>
+      <label class="field">Number of bubbles <span id="tb-bubbles-v" class="dim"></span><input id="tb-bubbles" class="tb" data-k="bubbles" data-d="34" type="range" min="0" max="150" step="1"></label>
+      <label class="field">Bubble size <span id="tb-bsize-v" class="dim"></span><input id="tb-bsize" class="tb" data-k="bsize" data-d="1" type="range" min="0.3" max="3" step="0.05"></label>
+      <label class="field">Bubble speed <span id="tb-bspeed-v" class="dim"></span><input id="tb-bspeed" class="tb" data-k="bspeed" data-d="1" type="range" min="0.2" max="4" step="0.05"></label>
+      <div class="row"><button class="ghost" id="tb-reset">Tubes as made</button></div>
       <h3>Move things on the TV</h3>
       <p class="small dim">Drag the boxes on this little TV screen. Tap one, then use the sliders for fine moves and size.</p>
       <div id="pl-screen"></div>

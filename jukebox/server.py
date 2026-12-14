@@ -445,6 +445,13 @@ def set_settings(body: dict = Body(...)):
                                 "y": round(max(-100, min(100, float(v.get("y", 0)))), 1),
                                 "s": round(max(0.4, min(2.5, float(v.get("s", 1)))), 2)}
             out["place"] = pl
+        if isinstance(lk.get("tube"), dict):   # bubble tube shape and bubbles
+            tb = {}
+            for k, lo, hi in (("size", 0.3, 3), ("inset", 0, 0.12), ("low", -0.1, 0.15), ("back", 0, 1), ("lean", -20, 20),
+                              ("bubbles", 0, 150), ("bsize", 0.3, 3), ("bspeed", 0.2, 4)):
+                if k in lk["tube"]:
+                    tb[k] = round(max(lo, min(hi, float(lk["tube"][k]))), 3)
+            out["tube"] = tb
         if lk.get("stream_size") in ("1280x720", "1920x1080"):
             out["stream_size"] = lk["stream_size"]
         changes["look"] = out
