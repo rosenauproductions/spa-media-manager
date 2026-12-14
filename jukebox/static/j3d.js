@@ -314,13 +314,14 @@ const LIGHT_SHOWS = {
     const geo = new THREE.TubeGeometry(curve, segs, 0.014 * (T.size || 1), radial, false);
     const paint = tubeColors(geo, segs, radial, (u, h, c) => c.setHSL((u * 0.9 + h) % 1, 0.95, 0.56));
     let hue = 0;   // the colour wheel's turn; look.light.speed sets how fast
-    fx.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
+    const square = !(V2 && +T.arch > 0);   // the round arch over the wheel replaces the square tube
+    if (square) fx.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
     const glows = [];
-    for (let u = 0; u <= 1; u += 0.025) { const g = glow(0xffffff, 0.1, 0.4); g.position.copy(curve.getPointAt(u)); g.userData.u = u; fx.add(g); glows.push(g); }
+    for (let u = 0; square && u <= 1; u += 0.025) { const g = glow(0xffffff, 0.1, 0.4); g.position.copy(curve.getPointAt(u)); g.userData.u = u; fx.add(g); glows.push(g); }
     const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
     const bubbles = [];
     // bubbles: how many, how big, how fast (look.tube.bubbles / bsize / bspeed)
-    const nB = Math.round(T.bubbles ?? 34), bs = T.bsize || 1, bv = T.bspeed || 1;
+    const nB = square ? Math.round(T.bubbles ?? 34) : 0, bs = T.bsize || 1, bv = T.bspeed || 1;
     for (let k = 0; k < nB; k++) {
       const b = new THREE.Mesh(new THREE.SphereGeometry((0.004 + Math.random() * 0.003) * bs, 8, 6), bubbleMat);
       b.userData = { u: Math.random() * 0.5, sp: (0.03 + Math.random() * 0.03) * bv, side: k % 2, ph: Math.random() * 6 };
