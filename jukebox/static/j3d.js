@@ -332,6 +332,7 @@ const LIGHT_SHOWS = {
       hue = (hue + dt * 0.04 * ((look.light && look.light.speed) ?? 1)) % 1;
       if (frameN++ % 2 === 0) paint(hue);
       for (const g of glows) g.material.color.setHSL((g.userData.u * 0.9 + hue) % 1, 0.9, 0.55);
+      if (archTick) archTick(t, dt, hue);
       lights[0].color.setHSL((0.1 + hue) % 1, 0.9, 0.55); lights[1].color.setHSL((0.8 + hue) % 1, 0.9, 0.55);
       for (const b of bubbles) {   // bubbles rise from each bottom toward the top centre
         const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
@@ -521,6 +522,7 @@ let shineOff = false;
 function applyOff() {
   const q = QUALITY[quality] || {};
   fx.visible = !offFx('show');   // the whole light show: tubes, colour wheel, bulbs
+  try { archG.visible = !offFx('show'); archG.traverse((o) => { if (o.userData.bubble) o.visible = !offFx('bubbles'); }); } catch (e) { /* not built yet */ }
   fx.traverse((o) => {
     if (o.userData.glow) o.visible = !offFx('glow');
     if (o.userData.bubble) o.visible = !offFx('bubbles');
@@ -925,14 +927,19 @@ function swapTo(albumId) {
 // disc at the top straight up out of the wheel, turns it to face you, and sets it on an upright
 // turntable in front. The wheel can hold any number of albums: the part under the floor isn't drawn,
 // so its loop is as long as the library needs.
-const WR = 0.17;                                   // wheel radius to the disc centres
-const WC = new THREE.Vector3(mid.x, B.y0 - 0.015, PIV.z - 0.012);   // the axle, just under the floor, behind the arm's pivot
-const DTH = 0.0065 / WR;                           // angle between neighbouring discs (a little air between them)
+// The owner can make the wheel smaller than the discs need (look.rig.w) and sink it deeper (look.rig.sink),
+// so bigger CDs still fit in the cabinet: WR, DTH, WC.y and TOP change at run time (shapeWheel).
+const WR0 = 0.17, WC0Y = B.y0 - 0.015;
+let WR = WR0;                                      // wheel radius to the disc centres
+const WC = new THREE.Vector3(mid.x, WC0Y, PIV.z - 0.012);   // the axle, just under the floor, behind the arm's pivot
+let DTH = 0.0065 / WR;                             // angle between neighbouring discs (a little air between them)
 const TT2 = new THREE.Vector3(mid.x, B.y0 + RD + 0.03, B.zf - 0.06);           // upright turntable, in front
 const TOP = new THREE.Vector3(WC.x, WC.y + WR, WC.z);                         // pick-up point
 const LIFT = 0.082;                                // how high the disc is lifted out of the wheel
 let wheelPos = 0, wheelLoop = 1;
 const wheel = new THREE.Group(); inside.add(wheel);
+const wheelBody = new THREE.Group(), slotG = new THREE.Group(), archG = new THREE.Group(); wheel.add(wheelBody, slotG, archG);
+const SLOT_W0 = 2 * (WR0 + RD) + 0.02;
 const tt2 = new THREE.Group(); inside.add(tt2);
 const v2arm = new THREE.Group(); inside.add(v2arm);
 const Q_WHEEL = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1)));
@@ -942,18 +949,18 @@ if (V2) {
   tray.visible = false; tt2.visible = false; v2arm.visible = false;   // the same flat turntable and arm as version 1
   // the slot in the floor the wheel turns through
   const slotW = 2 * (WR + RD) + 0.02, slot = new THREE.Mesh(new THREE.PlaneGeometry(slotW, 2 * RD + 0.03), new THREE.MeshBasicMaterial({ color: 0x050506 }));
-  slot.rotation.x = -Math.PI / 2; slot.position.set(WC.x, B.y0 + 0.0008, WC.z); wheel.add(slot);
+  slot.rotation.x = -Math.PI / 2; slot.position.set(WC.x, B.y0 + 0.0008, WC.z); slotG.add(slot);
   for (const [w, d, x, z] of [[slotW, 0.006, 0, RD + 0.018], [slotW, 0.006, 0, -RD - 0.018], [0.006, 2 * RD + 0.036, slotW / 2, 0], [0.006, 2 * RD + 0.036, -slotW / 2, 0]]) {
     const edge = new THREE.Mesh(new THREE.BoxGeometry(w, 0.004, d), steel);   // a chrome rim round the slot
-    edge.position.set(WC.x + x, B.y0 + 0.002, WC.z + z); wheel.add(edge);
+    edge.position.set(WC.x + x, B.y0 + 0.002, WC.z + z); slotG.add(edge);
   }
   // the wheel's chrome rims either side of the discs, and the hub
   for (const dz of [-RD - 0.006, RD + 0.006]) {
     const rim = new THREE.Mesh(new THREE.TorusGeometry(WR - RD * 0.55, 0.004, 8, 96, Math.PI + 0.3), steel);
-    rim.rotation.z = -0.15; rim.position.set(WC.x, WC.y, WC.z + dz); rim.castShadow = true; wheel.add(rim);
+    rim.rotation.z = -0.15; rim.position.set(WC.x, WC.y, WC.z + dz); rim.castShadow = true; wheelBody.add(rim);
   }
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2 * RD + 0.02, 32), darkSteel);
-  hub.rotation.x = Math.PI / 2; hub.position.copy(WC); wheel.add(hub);
+  hub.rotation.x = Math.PI / 2; hub.position.copy(WC); wheelBody.add(hub);
   // upright turntable: a black plinth behind, a steel platter, the spindle pointing at you
   const back = new THREE.Mesh(new THREE.CylinderGeometry(RD + 0.016, RD + 0.016, 0.02, 48), new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.5, metalness: 0.2 }));
   back.rotation.x = Math.PI / 2; back.position.z = -0.016; back.castShadow = true; tt2.add(back);
@@ -983,7 +990,9 @@ function placeRig() {
   const r = look.rig || {};
   let sc = r.s || 1, ox = r.x || 0, oy = r.y || 0, oz = r.z || 0;
   if (V2) {   // CD size: the wheel, turntable and arm grow with the discs, but everything stays inside the box
-    const M = 0.006, ext = { x0: WC.x - WR - RD, x1: WC.x + WR + RD, y1: TOP.y + RD * 2.1 + 0.004, z0: WC.z - RD - 0.01, z1: TT.z + RD + 0.02 };
+    shapeWheel();
+    const hx = Math.sqrt(Math.max(0, (WR + RD) ** 2 - (B.y0 - WC.y) ** 2)) + 0.01;   // the wheel's width at the floor
+    const M = 0.006, ext = { x0: WC.x - hx, x1: WC.x + hx, y1: TOP.y + RD * 2.1 + 0.004, z0: WC.z - RD - 0.01, z1: TT.z + RD + 0.02 };
     const at = new THREE.Vector3((ext.x0 + ext.x1) / 2, B.y0, (ext.z0 + ext.z1) / 2);
     const fit = Math.min((B.x1 - B.x0 - 2 * M) / (ext.x1 - ext.x0), (B.y1 - B.y0 - M) / (ext.y1 - B.y0), (B.zf - B.zb - 2 * M) / (ext.z1 - ext.z0));
     sc = Math.min(sc, fit);
@@ -993,10 +1002,63 @@ function placeRig() {
     oy = THREE.MathUtils.clamp(oy, 0, B.y1 - M - h - B.y0);   // never below the floor (the wheel's own half already is)
     rig.scale.setScalar(sc);
     rig.position.copy(at).multiplyScalar(1 - sc).add(_tmp.set(ox, oy, oz));
+    buildArch();
     return;
   }
   rig.scale.setScalar(sc);
   rig.position.copy(RIG_AT).multiplyScalar(1 - sc).add(_tmp.set(ox, oy, oz));
+}
+function shapeWheel() {   // wheel size and how deep it sits under the floor (look.rig.w / sink)
+  const r = look.rig || {}, w = THREE.MathUtils.clamp(r.w ?? 1, 0.6, 1.2); let sink = THREE.MathUtils.clamp(r.sink ?? 0, 0, 0.12);
+  const oldD = DTH;
+  WR = WR0 * w;
+  sink = Math.min(sink, WR - 0.015 - RD * 0.6);   // the top disc must still stand well above the floor
+  DTH = 0.0065 / WR; WC.y = WC0Y - sink; TOP.set(WC.x, WC.y + WR, WC.z);
+  wheelPos *= DTH / oldD; wheelLoop = Math.max(N * DTH, 2 * Math.PI);
+  wheelBody.scale.set(w, w, 1); wheelBody.position.set(WC.x * (1 - w), WC0Y * (1 - w) - sink, 0);
+  const k = (2 * Math.sqrt(Math.max(0, (WR + RD) ** 2 - (B.y0 - WC.y) ** 2)) + 0.02) / SLOT_W0;
+  slotG.scale.x = k; slotG.position.x = WC.x * (1 - k);
+  layoutWheel();
+}
+// ---------- a big round bubble tube arching over the CD wheel (look.tube.arch, athick) ----------
+let archKey = '', archTick = null;
+function buildArch() {
+  const T = look.tube || {}, a = +T.arch || 0, sc = rig.scale.x;
+  const key = [V2, a, T.athick, T.bubbles, T.bsize, T.bspeed, WR, WC.y, sc, rig.position.x, rig.position.y, fxStyle].join();
+  if (key === archKey) return;
+  archKey = key; archTick = null;
+  archG.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  archG.clear();
+  if (!V2 || !a || !(fxStyle || '').startsWith('bubbler')) return;
+  const th = 0.012 * (T.athick || 1), M = 0.006;
+  // keep it in the cabinet: the box as the rig sees it (the rig is scaled and moved)
+  const y1 = (B.y1 - M - rig.position.y) / sc, x0 = (B.x0 + M - rig.position.x) / sc, x1 = (B.x1 - M - rig.position.x) / sc;
+  const R = Math.max(WR + RD + th + 0.004, Math.min(WR + RD + th + 0.004 + a / 100 * 0.15, y1 - WC.y - th, WC.x - x0 - th, x1 - WC.x - th));
+  const z = WC.z - RD - 0.008 - th;   // just behind the discs
+  const floorY = (B.y0 - 0.004 - rig.position.y) / sc, s0 = Math.asin(THREE.MathUtils.clamp((floorY - WC.y) / R, -1, 1));
+  const pts = [];
+  for (let k = 0; k <= 64; k++) { const t = s0 + (Math.PI - 2 * s0) * k / 64; pts.push(new THREE.Vector3(WC.x + Math.cos(Math.PI - t) * R, WC.y + Math.sin(t) * R, z)); }
+  const curve = new THREE.CatmullRomCurve3(pts), segs = 200, radial = 10;
+  const geo = new THREE.TubeGeometry(curve, segs, th, radial, false);
+  const paint = tubeColors(geo, segs, radial, (u, h, c) => c.setHSL((u * 0.9 + h + 0.5) % 1, 0.95, 0.56));
+  archG.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92 })));
+  const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 }), bubbles = [];
+  const nB = Math.round((T.bubbles ?? 34) * 0.6), bs = (T.bsize || 1) * (T.athick || 1), bv = T.bspeed || 1;
+  for (let k = 0; k < nB; k++) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry((0.003 + Math.random() * 0.003) * bs, 8, 6), bubbleMat);
+    b.userData = { u: Math.random() * 0.5, sp: (0.03 + Math.random() * 0.03) * bv, side: k % 2, ph: Math.random() * 6, bubble: true };
+    archG.add(b); bubbles.push(b);
+  }
+  let n = 0;
+  archTick = (t, dt, hue) => {
+    if (n++ % 2 === 0) paint(hue);
+    for (const b of bubbles) {   // rising from both ends to the top
+      const d = b.userData; d.u += d.sp * dt; if (d.u > 0.5) d.u -= 0.5;
+      const p = curve.getPointAt(d.side ? 1 - d.u : d.u);
+      b.position.set(p.x + Math.sin(t * 7 + d.ph) * 0.002 * (T.athick || 1), p.y, p.z);
+    }
+  };
+  paint(0); applyOff();
 }
 function buildWheel(albums) {
   if (discs) { wheel.remove(discs); discs.geometry.dispose(); discs.material[1].dispose(); }
@@ -1007,7 +1069,7 @@ function buildWheel(albums) {
   wheelPos = 0;
   const cell = makeAtlas(N);
   const geo = new THREE.CylinderGeometry(RD, RD, THICK, 28, 1);
-  slots = Math.min(N, Math.ceil((Math.PI + 0.6) / DTH) + 4);
+  slots = Math.min(N, Math.ceil((Math.PI + 0.6) * WR0 * 1.2 / 0.0065) + 4);   // enough for the biggest wheel
   geo.setAttribute('cell', new THREE.InstancedBufferAttribute(new Float32Array(slots * 2), 2).setUsage(THREE.DynamicDrawUsage));
   const cap = discMaterial(atlasTex);
   discs = new THREE.InstancedMesh(geo, [discEdge, cap, discData], slots);

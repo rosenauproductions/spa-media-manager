@@ -291,7 +291,7 @@
   const rigInputs = () => [...document.querySelectorAll('input.rg')];
   function rigFields(r) { rigInputs().forEach((i) => { i.value = r[i.dataset.k] ?? i.dataset.d; }); rigLabels(); }
   function rigValues() { const r = {}; rigInputs().forEach((i) => { r[i.dataset.k] = +i.value; }); return r; }
-  function rigLabels() { rigInputs().forEach((i) => { const v = +i.value; $('rg-' + i.dataset.k + '-v').textContent = i.dataset.k === 's' ? Math.round(v * 100) + '%' : (v > 0 ? '+' : '') + Math.round(v * 100); }); }
+  function rigLabels() { rigInputs().forEach((i) => { const v = +i.value; $('rg-' + i.dataset.k + '-v').textContent = i.dataset.k === 's' || i.dataset.k === 'w' ? Math.round(v * 100) + '%' : i.dataset.k === 'sink' ? Math.round(v * 1000) + ' mm' : (v > 0 ? '+' : '') + Math.round(v * 100); }); }
   rigInputs().forEach((i) => { i.oninput = () => { rigLabels(); sendLook(); }; });
   $('rg-reset').onclick = () => { rigFields({}); sendLook(); };
   // lighting: every slider is a multiplier, 1 = as made

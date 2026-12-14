@@ -437,6 +437,7 @@ def set_settings(body: dict = Body(...)):
         if isinstance(lk.get("rig"), dict):   # size and place of the whole changer
             rg = lk["rig"]
             out["rig"] = {"s": round(max(0.4, min(1.6, float(rg.get("s", 1)))), 3),
+                          "w": round(max(0.6, min(1.2, float(rg.get("w", 1)))), 3), "sink": round(max(0, min(0.12, float(rg.get("sink", 0)))), 3),
                           **{k: round(max(-0.3, min(0.3, float(rg.get(k, 0)))), 3) for k in ("x", "y", "z")}}
         if lk.get("changer") in ("v1", "v2"):   # track loop, or the vertical wheel
             out["changer"] = lk["changer"]
@@ -468,7 +469,7 @@ def set_settings(body: dict = Body(...)):
         if isinstance(lk.get("tube"), dict):   # bubble tube shape and bubbles
             tb = {}
             for k, lo, hi in (("size", 0.3, 3), ("inset", 0, 0.12), ("low", -0.1, 0.15), ("back", 0, 1), ("lean", -20, 20),
-                              ("bubbles", 0, 150), ("bsize", 0.3, 3), ("bspeed", 0.2, 4)):
+                              ("bubbles", 0, 150), ("bsize", 0.3, 3), ("bspeed", 0.2, 4), ("arch", 0, 100), ("athick", 0.3, 3)):
                 if k in lk["tube"]:
                     tb[k] = round(max(lo, min(hi, float(lk["tube"][k]))), 3)
             out["tube"] = tb
