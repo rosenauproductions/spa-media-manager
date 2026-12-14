@@ -27,6 +27,7 @@ def folder():
 
 def look_hash(look: dict) -> str:
     keep = {k: v for k, v in (look or {}).items() if k not in NOT_IN_VIDEO}
+    keep["bezel_on"] = bool(((look or {}).get("bezel") or {}).get("on"))   # the frame hides the cabinet in the video
     return hashlib.sha1(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -85,13 +86,12 @@ def save(job_id: str, kind: str, data: bytes, mime: str, length: float, discs_pe
         _job["got"][kind] = name
         done = all(k in _job["got"] for k in KINDS)
         if done:
-            old = meta()
             m = {"v": job_id, "hash": _job["hash"], "length": length, "discs_per_s": discs_per_s, "mime": mime, **_job["got"], "at": time.time()}
             (folder() / "meta.json").write_text(json.dumps(m))
-            for k in KINDS:   # the previous pair is no longer needed
-                if old.get(k) and old[k] != m[k]:
+            for f in folder().iterdir():   # older recordings (and halves of failed ones) are no longer needed
+                if f.suffix in (".mp4", ".webm") and f.name not in (m["idle"], m["turn"]):
                     try:
-                        (folder() / old[k]).unlink()
+                        f.unlink()
                     except OSError:
                         pass
             _job = None
