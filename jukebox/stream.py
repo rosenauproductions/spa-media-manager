@@ -59,7 +59,20 @@ def find_browser() -> str | None:
     return None
 
 
-def browser_args(exe: str, url: str, size: str, profile: Path) -> list[str]:
+def prefer_gpu(exe: str, fast: bool) -> None:
+    """Tell Windows which graphics card the browser gets: 2 = the strong one (GTX 1060), 1 = the built-in Intel one.
+    Same as Settings > Display > Graphics; stored for the account the brain runs as (SYSTEM)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\DirectX\UserGpuPreferences") as k:
+            winreg.SetValueEx(k, exe, 0, winreg.REG_SZ, f"GpuPreference={2 if fast else 1};")
+    except OSError:
+        pass
+
+
+def browser_args(exe: str, url: str, size: str, profile: Path, fast: bool = True) -> list[str]:
     args = [exe, "--headless=new", "--no-first-run", "--no-default-browser-check", "--mute-audio",
             f"--user-data-dir={profile}", f"--window-size={size.replace('x', ',')}",
             "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
@@ -67,7 +80,9 @@ def browser_args(exe: str, url: str, size: str, profile: Path) -> list[str]:
             "--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--disable-features=Translate,WebRtcHideLocalIpsWithMdns",
             "--force-webrtc-ip-handling-policy=default"]
     if sys.platform == "win32":
-        args.append("--use-angle=d3d11")     # the real graphics card (GTX 1060), not software drawing
+        args.append("--use-angle=d3d11")     # a real graphics card, not software drawing
+        if fast:
+            args.append("--force_high_performance_gpu")   # the GTX 1060 rather than the built-in Intel chip
         args.append("--no-sandbox")          # the brain runs as SYSTEM, where the browser's sandbox won't start;
         #                                      it only ever opens the jukebox's own page on this computer
     else:
@@ -88,6 +103,8 @@ class Renderer:
         self.diag_at = 0.0
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
+        self.fast = False      # which card the running browser was started on
+        self.size = "1280x720"
 
     def url(self, size: str = "1280x720") -> str:
         port = int(os.environ.get("JUKEBOX_PORT", "8097"))
@@ -97,6 +114,9 @@ class Renderer:
         """Start or stop to match the owner's setting."""
         look = config.load().get("look", {})
         self.want = bool(look.get("stream"))
+        if self.want and self.proc is not None and (bool(look.get("stream_fast", False)) != self.fast
+                                                    or look.get("stream_size", "1280x720") != self.size):
+            self.stop()        # card or size changed: the keeper starts it again with the new one
         if self.want and not (self.thread and self.thread.is_alive()):
             self.thread = threading.Thread(target=self._keep, name="jukebox-render", daemon=True)
             self.thread.start()
@@ -128,7 +148,10 @@ class Renderer:
         if not exe:
             self.error = "No Edge or Chrome found on this computer"
             return
-        size = config.load().get("look", {}).get("stream_size", "1280x720")
+        look = config.load().get("look", {})
+        size = self.size = look.get("stream_size", "1280x720")
+        self.fast = bool(look.get("stream_fast", False))
+        prefer_gpu(exe, self.fast)
         self._kill_strays()
         profile = config.STATE_DIR / "render-browser"
         profile.mkdir(parents=True, exist_ok=True)
@@ -136,7 +159,7 @@ class Renderer:
         try:
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             with self.lock:
-                self.proc = subprocess.Popen(browser_args(exe, self.url(size), size, profile), stdout=log, stderr=log,
+                self.proc = subprocess.Popen(browser_args(exe, self.url(size), size, profile, self.fast), stdout=log, stderr=log,
                                              stdin=subprocess.DEVNULL, creationflags=flags)
             self.started = time.time()
         except OSError as e:

@@ -62,16 +62,62 @@ const QUALITY = {
   low: { lines: 540, shadows: false, lights: false, fps: 30 },
   // for very weak chips: smaller picture, and while nothing moves (no arm, no card flip) it only
   // redraws 8 times a second for the spinning disc and lights
-  still: { lines: 432, shadows: false, lights: false, fps: 24, idle: 8 },
+  // game mode: like TV games do it. Simple pre-lit materials instead of realistic ones (no
+  // reflections), textures cut to 1024 px, no shadows; the look is close, the work far less.
+  game: { lines: 720, shadows: false, lights: false, fps: 30, game: true },
+  still: { lines: 432, shadows: false, lights: false, fps: 24, idle: 8, game: true },
   server: { lines: 1080, shadows: true, lights: true, fps: 30 },   // the media server drawing for a TV
 };
 let qualityPick = 'auto', quality = IS_TV ? 'medium' : 'high';
 function startQuality() {   // old, weak graphics chips start at the lightest setting
   if (core.render) return 'server';
-  return /SGX|Mali-[34]\d\d|Adreno \(TM\) [23]\d\d/i.test(gpuName()) ? 'still' : IS_TV ? 'medium' : 'high';
+  return /SGX|Mali-[34]\d\d|Adreno \(TM\) [23]\d\d/i.test(gpuName()) ? 'game' : IS_TV ? 'medium' : 'high';
 }
+// ---------- game mode: swap every realistic material for a cheap one, once per mesh ----------
+const gameDone = new WeakSet(), gameSwap = new Map();
+function shrink(tex) {
+  const im = tex && tex.image;
+  if (!im || tex.userData.shrunk || !(im.width > 1024 || im.height > 1024)) return;
+  const k = 1024 / Math.max(im.width, im.height), c = document.createElement('canvas');
+  c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+  try { c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); tex.image = c; tex.needsUpdate = true; tex.userData.shrunk = true; } catch (e) { /* keep it */ }
+}
+function cheap(m) {
+  if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) return m;
+  let g = gameSwap.get(m);
+  if (g) return g;
+  if (m.userData.keep) {   // the disc labels: same printed-CD shader, cheap lighting
+    g = new THREE.MeshLambertMaterial({ map: m.map });
+    g.onBeforeCompile = m.onBeforeCompile; g.customProgramCacheKey = () => 'disc-lambert';
+    gameSwap.set(m, g); return g;
+  }
+  shrink(m.map); shrink(m.emissiveMap);
+  // metal looks dark without reflections: lift it toward its own colour
+  const col = m.color.clone().lerp(new THREE.Color(0xffffff), m.metalness > 0.5 ? 0.25 : 0);
+  g = new THREE.MeshLambertMaterial({
+    color: col, map: m.map || null, emissive: m.emissive, emissiveMap: m.emissiveMap || null, emissiveIntensity: m.emissiveIntensity,
+    transparent: m.transparent, opacity: m.opacity, side: m.side, depthWrite: m.depthWrite, alphaTest: m.alphaTest,
+    clippingPlanes: m.clippingPlanes, vertexColors: m.vertexColors, name: m.name,
+  });
+  gameSwap.set(m, g);
+  return g;
+}
+function gameify(root) {
+  root.traverse((o) => {
+    if (!o.isMesh || gameDone.has(o)) return;
+    gameDone.add(o);
+    o.castShadow = false;
+    o.material = Array.isArray(o.material) ? o.material.map(cheap) : cheap(o.material);
+  });
+}
+let gameAt = 0;
 function applyQuality() {
   const q = QUALITY[quality];
+  if (q.game) {
+    scene.environment = null; renderer.shadowMap.enabled = false;
+    renderer.toneMappingExposure = 1.25;   // Lambert is a little darker than the realistic look
+    gameify(scene);
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, q.lines / Math.max(1, innerHeight)));
   try {   // lamp and fx are made further down; before then there's nothing to switch
     lamp.castShadow = q.shadows;
@@ -83,6 +129,9 @@ function setQualityPick(pick) {
   if (core.render) pick = 'server';
   pick = QUALITY[pick] || pick === 'auto' ? pick : 'auto';
   if (pick === qualityPick) return;
+  const next = pick === 'auto' ? startQuality() : pick;
+  try { localStorage.setItem('jbQuality', pick); } catch (e) { /* private mode */ }
+  if (QUALITY[quality].game && !QUALITY[next].game) { location.reload(); return; }   // realistic materials need a fresh start
   qualityPick = pick;
   quality = pick === 'auto' ? startQuality() : pick;
   fpsWatch.since = performance.now();
@@ -97,7 +146,7 @@ function watchSpeed(now) {   // frames per second, and "auto" steps down when it
   fpsWatch.frames = 0; fpsWatch.t0 = now;
   const cap = QUALITY[quality].fps;
   if (qualityPick === 'auto' && !streamShown && now - fpsWatch.since > 6000 && fpsWatch.fps < cap * 0.6) {
-    const down = { high: 'medium', medium: 'low', low: 'still' }[quality];
+    const down = { high: 'medium', medium: 'game', game: 'still', low: 'still' }[quality];
     if (down) { quality = down; fpsWatch.since = now; applyQuality(); }
   }
   core.diag = { fps: fpsWatch.fps, quality, pick: qualityPick, gpu: gpuName(), size: `${renderer.domElement.width}x${renderer.domElement.height}`,
@@ -422,7 +471,7 @@ function setLights(style) {
   fill.intensity = style === 'dim' ? 0.2 : 0.6;
 }
 setLights('bubbler');
-quality = startQuality();
+quality = (() => { const p = localStorage.getItem('jbQuality'); return p && QUALITY[p] && p !== 'server' ? p : startQuality(); })();
 applyQuality();
 
 // ---------- the disc track (a loop like a changer's carousel, stretched) ----------
@@ -456,6 +505,7 @@ function makeAtlas(n) {
 }
 function discMaterial(map) {
   const m = new THREE.MeshStandardMaterial({ map, metalness: 0.0, roughness: 0.75, envMapIntensity: 0.25 });
+  m.userData.keep = true;
   m.onBeforeCompile = (sh) => {
     sh.uniforms.gridN = { value: grid };
     sh.vertexShader = sh.vertexShader
@@ -1019,6 +1069,7 @@ function frame(now) {
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
   lastDraw = now;
   watchSpeed(now);
+  if (QUALITY[quality].game && now - gameAt > 2000) { gameAt = now; gameify(scene); }
   if (atlasDirty && now - atlasAt > 2000 && atlasTex) { atlasTex.needsUpdate = true; atlasDirty = false; atlasAt = now; }
   runTweens(now);
   const dt = Math.min(0.2, (now - (lastFrame || now)) / 1000); lastFrame = now;
@@ -1116,7 +1167,7 @@ async function answerViewer(o) {
       viewers.add(pc);
       for (const snd of pc.getSenders()) {
         const p = snd.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
-        p.encodings[0].maxBitrate = 8000000; p.encodings[0].maxFramerate = 30;
+        p.encodings[0].maxBitrate = RENDER_SIZE && +RENDER_SIZE[2] > 720 ? 16000000 : 8000000; p.encodings[0].maxFramerate = 30;
         snd.setParameters(p).catch(() => {});
       }
     }

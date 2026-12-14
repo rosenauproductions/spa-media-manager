@@ -369,7 +369,7 @@ def logout(response: Response):
     return {"ok": True}
 
 
-QUALITIES = ("auto", "high", "medium", "low", "still")
+QUALITIES = ("auto", "high", "medium", "game", "low", "still")
 LIGHTS = ("classic", "bubbler", "christmas", "neon", "dim")
 SECRET_KEYS = ("jellyfin_api_key", "kodi_pass", "share_pass", "drive_token")
 
@@ -434,6 +434,8 @@ def set_settings(body: dict = Body(...)):
             out["quality"] = lk["quality"]
         if "stream" in lk:
             out["stream"] = bool(lk["stream"])
+        if "stream_fast" in lk:
+            out["stream_fast"] = bool(lk["stream_fast"])
         if lk.get("stream_size") in ("1280x720", "1920x1080"):
             out["stream_size"] = lk["stream_size"]
         changes["look"] = out

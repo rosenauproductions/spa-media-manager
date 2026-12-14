@@ -71,8 +71,10 @@
       <label class="field">Look from the side <span id="lk-side-v" class="dim"></span><input id="lk-side" type="range" min="-35" max="35" step="1"></label>
       <label class="field">Move up / down <span id="lk-lift-v" class="dim"></span><input id="lk-lift" type="range" min="-0.2" max="0.2" step="0.005"></label>
       <label class="field">Zoom <span id="lk-zoom-v" class="dim"></span><input id="lk-zoom" type="range" min="0.6" max="1.6" step="0.05"></label>
-      <label class="field">Picture quality<select id="lk-quality"><option value="auto">Auto (lowers itself if the TV is slow)</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="still">Still (for very slow TVs: redraws only when something moves)</option></select></label>
+      <label class="field">Picture quality<select id="lk-quality"><option value="auto">Auto (lowers itself if the TV is slow)</option><option value="high">High</option><option value="medium">Medium</option><option value="game">Game mode (simple lighting, much faster on old TVs)</option><option value="low">Low</option><option value="still">Still (for very slow TVs: redraws only when something moves)</option></select></label>
       <label class="check"><input id="lk-stream" type="checkbox"> Draw the 3D on the media server and send it to the TV as video (for slow TVs)</label>
+      <label class="check"><input id="lk-fast" type="checkbox"> Draw it on the NVIDIA card (untick for the built-in Intel graphics)</label>
+      <label>Picture sent to the TV <select id="lk-size"><option value="1280x720">720p</option><option value="1920x1080">1080p (sharper, needs good wifi)</option></select></label>
       <div id="stream-state" class="small dim"></div>
       <label class="check"><input id="lk-snow" type="checkbox"> Falling snow</label>
       <label class="check"><input id="lk-body" type="checkbox"> Show the jukebox cabinet (untick to see if it slows the TV down)</label>
