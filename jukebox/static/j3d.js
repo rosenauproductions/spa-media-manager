@@ -1431,7 +1431,8 @@ function frame(now) {
     return;
   }
   const q = QUALITY[quality], busy = tweens.size > 0 || flipping || Math.abs(camFocusTarget - camFocus) > 0.002;
-  const cap = q.idle && !busy ? q.idle : q.fps;
+  let cap = q.idle && !busy ? q.idle : q.fps;
+  if (streamWanted && !core.render) cap = Math.min(cap, 5);   // waiting for the media server's video: leave the chip free to start it
   if (cap < 60 && now - lastDraw < 1000 / cap - 4) return;
   lastDraw = now;
   watchSpeed(now);
