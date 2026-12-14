@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import threading
 from pathlib import Path
@@ -434,6 +435,15 @@ def set_settings(body: dict = Body(...)):
                 out[k] = bool(lk[k])
         if isinstance(lk.get("off"), dict):   # heavy effects switched off on a TV that draws itself
             out["off"] = {k: bool(lk["off"].get(k)) for k in OFF_FX}
+        if isinstance(lk.get("bezel"), dict):   # flat frame round the screen
+            bz = lk["bezel"]
+            o = {"on": bool(bz.get("on"))}
+            for k, lo, hi, d in (("side", 0, 20, 3), ("top", 0, 30, 12), ("bottom", 0, 40, 17), ("tabw", 0, 80, 38), ("tabd", 0, 25, 8), ("round", 0, 10, 2), ("line", 0, 20, 4)):
+                o[k] = round(max(lo, min(hi, float(bz.get(k, d)))), 2)
+            for k in ("color", "edge"):
+                if isinstance(bz.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", bz[k]):
+                    o[k] = bz[k]
+            out["bezel"] = o
         if isinstance(lk.get("rig"), dict):   # size and place of the whole changer
             rg = lk["rig"]
             out["rig"] = {"s": round(max(0.4, min(1.6, float(rg.get("s", 1)))), 3),

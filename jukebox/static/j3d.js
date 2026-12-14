@@ -1736,6 +1736,7 @@ function placeVideo() {   // the video goes exactly where the server cut it from
 }
 // the owner moves and resizes what the TV draws itself: Now playing, Up next, the phone box
 function placePlates() {
+  placeBezel();
   const pl = look.place || {};
   for (const [item, sel] of [['now', '.now-plate'], ['next', '.next-plate'], ['join', '.join-plate']]) {
     const el = document.querySelector(sel), p = pl[item] || {};
@@ -1760,7 +1761,29 @@ wins.forEach((w) => {
   w.el = flip;
 });
 document.body.appendChild(ovEl);
-function overlayCards() { return !!(look.ov && look.ov.on); }
+function overlayCards() { return !!((look.ov && look.ov.on) || bezelOn()); }   // with the flat bezel the cards sit on it, flat too
+// ---------- a flat bezel round the screen (look.bezel), like Chris's drawing: a frame with a tab hanging
+// down in the middle of the top. One SVG path, so it costs the TV nothing to draw.
+function bezelOn() { return !!(look.bezel && look.bezel.on); }
+const bezelEl = document.createElement('div'); bezelEl.id = 'bezel';
+document.body.insertBefore(bezelEl, document.getElementById('gl').nextSibling);
+function placeBezel() {
+  const on = bezelOn() && !core.render;
+  document.body.classList.toggle('bezel', on);
+  try { nameplate.visible = look.body !== false && !bezelOn(); } catch (e) { /* not built yet */ }
+  if (!on) { bezelEl.innerHTML = ''; return; }
+  const z = look.bezel, W = 1920, H = 1080, f = (v, d) => (v ?? d) / 100;
+  const L = W * f(z.side, 3), R = W - L, T = H * f(z.top, 12), Bm = H - H * f(z.bottom, 17);
+  const tw = W * f(z.tabw, 38), td = H * f(z.tabd, 8), cx = W / 2, rc = Math.min(H * f(z.round, 2), (Bm - T) / 3);
+  const r = Math.min(td, H * 0.05, tw / 4);   // the curve into the tab
+  const hole = td > 1 && tw > 1
+    ? `M${L + rc},${T} L${cx - tw / 2 - r},${T} Q${cx - tw / 2},${T} ${cx - tw / 2},${T + r} L${cx - tw / 2},${T + td} L${cx + tw / 2},${T + td} L${cx + tw / 2},${T + r} Q${cx + tw / 2},${T} ${cx + tw / 2 + r},${T} `
+    : `M${L + rc},${T} `;
+  const path = `${hole}L${R - rc},${T} Q${R},${T} ${R},${T + rc} L${R},${Bm - rc} Q${R},${Bm} ${R - rc},${Bm} L${L + rc},${Bm} Q${L},${Bm} ${L},${Bm - rc} L${L},${T + rc} Q${L},${T} ${L + rc},${T} Z`;
+  const col = /^#[0-9a-f]{6}$/i.test(z.color || '') ? z.color : '#1a1a1e', edge = /^#[0-9a-f]{6}$/i.test(z.edge || '') ? z.edge : '#c8c8d0';
+  bezelEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path fill-rule="evenodd" fill="${col}" d="M0,0 H${W} V${H} H0 Z ${path}"/>`
+    + `<path fill="none" stroke="${edge}" stroke-width="${(z.line ?? 4)}" stroke-linejoin="round" d="${path}"/></svg>`;
+}
 function cssFlip(w) { if (w.el && overlayCards()) w.el.style.transform = `rotateX(${-w.flip.rotation.x}rad)`; }
 function showOverlayCards() {
   const on = overlayCards() && cardsOn && !core.render;
