@@ -1122,8 +1122,11 @@ async function connectStream() {
     const caps = RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities('video');
     if (caps && tr.setCodecPreferences) tr.setCodecPreferences([...caps.codecs].sort((a, b) => (b.mimeType === 'video/H264') - (a.mimeType === 'video/H264')));
   } catch (e) { /* keep the default order */ }
+  // a little buffer smooths out wifi hiccups; the music plays here on the TV, so a short video delay can't be heard
+  try { tr.receiver.jitterBufferTarget = 400; } catch (e) { /* older WebView */ }
+  try { tr.receiver.playoutDelayHint = 0.4; } catch (e) { /* older WebView */ }
   pc.ontrack = (e) => { video.srcObject = e.streams[0] || new MediaStream([e.track]); video.play().catch(() => {}); };
-  video.onplaying = () => { if (streamPc === pc) { streamFails = 0; showStream(true); } };
+  video.onplaying = () => { if (streamPc === pc) { streamFails = 0; showStream(true); watchStream(pc); } };
   pc.onconnectionstatechange = () => {
     if (streamPc !== pc) return;
     if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) { streamNote = 'video connection ' + pc.connectionState; retryStream(); }
@@ -1138,6 +1141,29 @@ async function connectStream() {
       if (!streamShown && streamPc === pc) { streamNote = 'no picture arrived (network: ' + pc.iceConnectionState + ')'; retryStream(); }
     }, 12000);
   } catch (e) { streamNote = 'failed: ' + e.message; if (streamPc === pc) retryStream(); }
+}
+// what the TV actually receives, shown on the phone's TVs line: frames/s, packets lost, freezes
+function watchStream(pc) {
+  let last = null;
+  const tick = async () => {
+    if (streamPc !== pc) return;
+    try {
+      const st = await pc.getStats();
+      st.forEach((r) => {
+        if (r.type !== 'inbound-rtp' || r.kind !== 'video') return;
+        const now = { got: r.packetsReceived || 0, lost: r.packetsLost || 0, freezes: r.freezeCount || 0, dropped: r.framesDropped || 0 };
+        if (last) {
+          const got = now.got - last.got, lost = now.lost - last.lost;
+          const pct = got + lost > 0 ? Math.round(1000 * lost / (got + lost)) / 10 : 0;
+          streamNote = `video ${Math.round(r.framesPerSecond || 0)} frames/s · ${pct}% lost · ${now.freezes} freezes · ${now.dropped} dropped` +
+            ` · ${Math.round((r.bytesReceived - (last.bytes || 0)) * 8 / 5e6 * 10) / 10} Mbps`;
+        }
+        last = { ...now, bytes: r.bytesReceived || 0 };
+      });
+    } catch (e) { /* stats are only a help */ }
+    setTimeout(tick, 5000);
+  };
+  tick();
 }
 function retryStream() {   // draw here meanwhile, and try again
   dropStream(); streamFails++;
@@ -1158,7 +1184,7 @@ async function answerViewer(o) {
   const pc = new RTCPeerConnection({ iceServers: [] });
   await pc.setRemoteDescription({ type: 'offer', sdp: o.sdp });
   const ms = canvas.captureStream(30);
-  ms.getVideoTracks().forEach((t) => { t.contentHint = 'detail'; pc.addTrack(t, ms); });
+  ms.getVideoTracks().forEach((t) => { t.contentHint = 'motion'; pc.addTrack(t, ms); });   // keep it moving smoothly
   await pc.setLocalDescription(await pc.createAnswer());
   await iceDone(pc);
   await core.post('/api/stream/answer', { id: o.id, sdp: pc.localDescription.sdp });
@@ -1167,7 +1193,8 @@ async function answerViewer(o) {
       viewers.add(pc);
       for (const snd of pc.getSenders()) {
         const p = snd.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
-        p.encodings[0].maxBitrate = RENDER_SIZE && +RENDER_SIZE[2] > 720 ? 16000000 : 8000000; p.encodings[0].maxFramerate = 30;
+        p.encodings[0].maxBitrate = RENDER_SIZE && +RENDER_SIZE[2] > 720 ? 10000000 : 6000000; p.encodings[0].maxFramerate = 30;
+        p.degradationPreference = 'maintain-framerate';   // on a busy network, soften the picture rather than skip frames
         snd.setParameters(p).catch(() => {});
       }
     }
