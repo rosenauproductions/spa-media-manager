@@ -164,13 +164,26 @@ function gpuName() {
 const RENDER_SIZE = (new URLSearchParams(location.search).get('size') || '').match(/^(\d{3,4})x(\d{3,4})$/);
 function outputSize() { return RENDER_SIZE ? [+RENDER_SIZE[1], +RENDER_SIZE[2]] : [1280, 720]; }
 let serverSS = 1, hq = null;   // the media server draws bigger than it sends (smooth edges); see "server picture"
+let serverRect = null;   // media server, window only: the part of the picture it actually draws
 function resize() {
-  let w = innerWidth, h = innerHeight;
-  if (core.render) { [w, h] = outputSize(); renderer.setPixelRatio(serverSS); }
+  let w = innerWidth, h = innerHeight, aspect = w / h;
+  if (core.render) {
+    [w, h] = outputSize(); aspect = w / h;
+    if (serverRect) { w = serverRect.w; h = serverRect.h; }   // just the window's pixels
+    renderer.setPixelRatio(serverSS);
+  }
   renderer.setSize(w, h, false);
   if (hq) { hq.composer.setPixelRatio(serverSS); hq.composer.setSize(w, h); }
-  camera.aspect = w / h;
+  camera.aspect = aspect;
   camera.updateProjectionMatrix();
+}
+function serverView() {   // aim the media server's drawing at the window alone (or the whole picture)
+  const [w, h] = outputSize(), r = portalOn() ? portalRect(w, h) : null;
+  const same = r && serverRect ? ['x', 'y', 'w', 'h'].every((k) => r[k] === serverRect[k]) : r === serverRect;
+  if (same) return;
+  serverRect = r;
+  if (r) camera.setViewOffset(w, h, r.x, r.y, r.w, r.h); else camera.clearViewOffset();
+  resize();
 }
 addEventListener('resize', () => applyQuality());
 resize();
@@ -1117,7 +1130,7 @@ function frame(now) {
   if (carrying) heldFollow();
   placeCamera(now, dt);
   placeCards();
-  if (core.render) blackCards(portalOn());   // a TV getting only the window draws its own cards: leave black windows for them
+  if (core.render) { blackCards(portalOn()); serverView(); }   // a TV getting only the window draws its own cards: leave black windows for them
   if (hq && LEVELS[hqLevel].bloom) hq.render(); else renderer.render(scene, camera);   // without glow, straight to the screen (cheaper)
   if (core.render) { copyOut(); serverLevel(now); }
 }
@@ -1324,11 +1337,10 @@ out.c.width = 16; out.c.height = 16;
 out.g = out.c.getContext('2d', { alpha: false });
 let backdropDue = 0;
 function copyOut() {
-  const [w, h] = outputSize(), r = portalOn() ? portalRect(w, h) : { x: 0, y: 0, w, h };
+  const [w, h] = outputSize(), r = serverRect || { x: 0, y: 0, w, h };
   if (out.c.width !== r.w || out.c.height !== r.h) { out.c.width = r.w; out.c.height = r.h; }
-  const k = canvas.width / w;
   out.g.imageSmoothingEnabled = true; out.g.imageSmoothingQuality = 'high';
-  out.g.drawImage(canvas, r.x * k, r.y * k, r.w * k, r.h * k, 0, 0, r.w, r.h);
+  out.g.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, r.w, r.h);   // shrink the supersampled drawing
   const now = performance.now();
   if (!out.rect || ['x', 'y', 'w', 'h'].some((q) => out.rect[q] !== r[q])) { out.rect = r; backdropDue = now + 800; }
   if (backdropDue && now > backdropDue && portalOn()) { backdropDue = now + 60000; sendBackdrop(w, h, r); }
@@ -1337,13 +1349,15 @@ const OVERSCAN = 1.5;   // the cabinet still reaches past the screen edges, so t
 function sendBackdrop(w, h, r) {
   // one extra, zoomed-out drawing: the same scale, just more of the cabinet around the edges
   const W = Math.round(w * OVERSCAN), H = Math.round(h * OVERSCAN), ox = (W - w) / 2, oy = (H - h) / 2;
-  renderer.setPixelRatio(1); renderer.setSize(W, H, false);
-  camera.zoom = 1 / OVERSCAN; camera.updateProjectionMatrix();
-  renderer.render(scene, camera);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.drawImage(canvas, 0, 0);
-  camera.zoom = 1; camera.updateProjectionMatrix();
+  fullView(() => {
+    renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+    camera.zoom = 1 / OVERSCAN; camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    g.drawImage(canvas, 0, 0);
+    camera.zoom = 1; camera.updateProjectionMatrix();
+  });
   resize();
   // cut the hole, its edges fading out so the window video blends in under them
   g.globalCompositeOperation = 'destination-out';
