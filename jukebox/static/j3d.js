@@ -522,6 +522,12 @@ let shineOff = false;
 function applyOff() {
   const q = QUALITY[quality] || {};
   fx.visible = !offFx('show');   // the whole light show: tubes, colour wheel, bulbs
+  try {   // test: only the arm, the turntable and the disc it carries (no carousel of discs)
+    const noWheel = offFx('wheel');
+    if (discs) discs.visible = !noWheel;
+    wheelBody.visible = slotG.visible = !noWheel;
+    if (!V2) tray.visible = !noWheel;
+  } catch (e) { /* not built yet */ }
   try { archG.visible = !offFx('show'); archG.traverse((o) => { if (o.userData.bubble) o.visible = !offFx('bubbles'); }); } catch (e) { /* not built yet */ }
   fx.traverse((o) => {
     if (o.userData.glow) o.visible = !offFx('glow');
@@ -1082,7 +1088,7 @@ function buildWheel(albums) {
   discs.castShadow = true; discs.frustumCulled = false;
   discs.material[1].clippingPlanes = floorClip;
   wheel.add(discs);
-  layoutWheel();
+  layoutWheel(); applyOff();
   loadArt(albums, cell);
 }
 const thetaOf = (i) => { let d = (i * DTH - wheelPos) % wheelLoop; d = ((d % wheelLoop) + wheelLoop * 1.5) % wheelLoop - wheelLoop / 2; return Math.PI / 2 + d; };

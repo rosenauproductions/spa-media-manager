@@ -53,7 +53,7 @@
     window: { name: 'Streamed window', note: 'Only when the media server sends just the window: the video and the cabinet picture round it.', fields: [
       ...place('window').map((f) => ({ ...f, label: 'Window ' + f.label.toLowerCase() })), ...place('front').map((f) => ({ ...f, label: 'Cabinet picture ' + f.label.toLowerCase() }))] },
     effects: { name: 'Heavy effects', note: 'Untick to switch off on a TV that draws the 3D itself, to see what slows it down. The media server keeps them all.', fields: [
-      ['show', 'Light show'], ['bubbles', 'Bubbles'], ['glow', 'Glow spots'], ['lights', 'Coloured lights'], ['shadows', 'Shadows'], ['shine', 'Shiny metal and rainbow reflections'], ['spin', 'Spinning record'], ['snow', 'Snow']]
+      ['wheel', 'The carousel of discs (untick to test just the arm, turntable and one disc)'], ['show', 'Light show'], ['bubbles', 'Bubbles'], ['glow', 'Glow spots'], ['lights', 'Coloured lights'], ['shadows', 'Shadows'], ['shine', 'Shiny metal and rainbow reflections'], ['spin', 'Spinning record'], ['snow', 'Snow']]
       .map(([k, label]) => ({ k: 'off.' + k, label, type: 'check', d: false, invert: true })) },
   };
 
