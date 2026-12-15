@@ -110,6 +110,14 @@ def progress(job_id: str, text: str) -> bool:
     return False
 
 
+def stop() -> bool:
+    """The owner stops the recording (the 3D browser hears it's no longer wanted and stops)."""
+    global _job
+    with _lock:
+        had, _job = _job is not None, None
+    return had
+
+
 def fail(job_id: str, why: str) -> None:
     global _job
     with _lock:

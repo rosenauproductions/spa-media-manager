@@ -653,6 +653,14 @@ def bezel_image_file(name: str):
     return FileResponse(f, headers={"Cache-Control": "public, max-age=31536000"})
 
 
+@app.post("/api/admin/plate/stop", dependencies=[Depends(admin)])
+def plate_stop():
+    from . import plate
+    had = plate.stop()
+    stream.renderer.sync()   # back to the owner's own card (or off, if nothing else needs it)
+    return {"stopped": had}
+
+
 @app.get("/plate/{name}")
 def plate_file(name: str):
     from . import plate

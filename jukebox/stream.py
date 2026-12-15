@@ -128,7 +128,7 @@ class Renderer:
         look = config.load().get("look", {})
         from . import plate   # a carousel video to record needs the hidden 3D browser too
         self.want = bool(look.get("stream")) or plate.pending()
-        if self.want and self.proc is not None and (bool(look.get("stream_fast", False)) != self.fast
+        if self.want and self.proc is not None and (self._fast_wanted(look) != self.fast
                                                     or look.get("stream_size", "1280x720") != self.size):
             self.angle_i, self.gave_up, self.note = self._saved_angle(), False, ""
             self.stop()        # card or size changed: the keeper starts it again with the new one
@@ -137,6 +137,12 @@ class Renderer:
             self.thread.start()
         if not self.want:
             self.stop()
+
+    @staticmethod
+    def _fast_wanted(look: dict) -> bool:
+        """The NVIDIA card when the owner asks for it, and always while recording the carousel video."""
+        from . import plate
+        return bool(look.get("stream_fast", False)) or plate.pending()
 
     def _keep(self) -> None:
         fails = 0
@@ -202,7 +208,7 @@ class Renderer:
             return
         look = config.load().get("look", {})
         size = self.size = look.get("stream_size", "1280x720")
-        self.fast = bool(look.get("stream_fast", False))
+        self.fast = self._fast_wanted(look)
         prefer_gpu(exe, self.fast)
         self.diag, self.diag_at = {}, 0.0   # forget the last start's report (its graphics card)
         self._kill_strays()

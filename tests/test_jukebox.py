@@ -517,3 +517,17 @@ def test_recorded_carousel_flow(b):
     assert c.get("/plate/../config.json").status_code == 404
     c.post("/api/admin/settings", json={"look": {"tilt": 11, "vplate": True}})
     assert c.get("/api/plate").json()["stale"]
+
+
+def test_recording_uses_the_strong_card_and_can_stop(b):
+    from jukebox import stream
+    c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
+    c.post("/api/admin/login", json={"pin": "4321"})
+    assert not stream.Renderer._fast_wanted({})
+    job = c.post("/api/admin/plate/make").json()["job"]
+    assert stream.Renderer._fast_wanted({})
+    h = {"X-Screen-Token": stream.KEY}
+    assert c.post("/api/plate/progress", json={"job": job, "text": "x"}, headers=h).json()["current"]
+    assert c.post("/api/admin/plate/stop").json()["stopped"]
+    assert not c.post("/api/plate/progress", json={"job": job, "text": "x"}, headers=h).json()["current"]
+    assert not c.get("/api/plate").json()["making"] and not stream.Renderer._fast_wanted({})
