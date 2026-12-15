@@ -1989,33 +1989,47 @@ function studioSize(on) {   // the recording draws at twice the video size; afte
     if (lamp.shadow.mapSize.x !== 4096) { lamp.shadow.mapSize.set(4096, 4096); if (lamp.shadow.map) { lamp.shadow.map.dispose(); lamp.shadow.map = null; } }
   } else setLevel(hqLevel);
 }
-async function encoderFor(w, h) {   // H.264 if this browser can make it (every TV plays it), else VP9
-  const bitrate = Math.round(Math.min(20e6, Math.max(6e6, w * h * 30 * 0.2)));
-  for (const [codec, mux] of [['avc1.640028', 'avc'], ['avc1.4d0028', 'avc'], ['vp09.00.40.08', 'vp9']]) {
-    const cfg = { codec, width: w, height: h, bitrate, framerate: 30, latencyMode: 'quality' };
-    try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return { cfg, mux }; } catch (e) { /* next */ }
+async function encoders(w, h) {   // H.264 if this browser can make it (every TV plays it), else VP9; software first
+  const bitrate = Math.round(Math.min(20e6, Math.max(6e6, w * h * 30 * 0.2))), list = [];
+  for (const hw of ['prefer-software', 'no-preference']) {   // a graphics-card encoder can hang in a background service
+    for (const [codec, mux] of [['avc1.640028', 'avc'], ['avc1.4d0028', 'avc'], ['vp09.00.40.08', 'vp9']]) {
+      const cfg = { codec, width: w, height: h, bitrate, framerate: 30, latencyMode: 'quality', hardwareAcceleration: hw };
+      try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) list.push({ cfg, mux }); } catch (e) { /* next */ }
+    }
   }
-  return null;
+  return list;
 }
+const plateSay = (job, text) => core.post('/api/plate/progress', { job: job.id, text }).catch(() => {});
 async function recordOffline(job, kind, L, P, v, frames) {
+  const [ow, oh] = outputSize(), W = ow & ~1, H = oh & ~1;   // the whole picture (the TV lays it under its own); even sizes
+  plateSay(job, 'getting the best picture ready');
   const { Muxer, ArrayBufferTarget } = await import('/static/vendor/mp4-muxer.mjs');
   await studioPicture();
-  const [ow, oh] = outputSize(), W = ow & ~1, H = oh & ~1;   // the whole picture (the TV lays it under its own); even sizes
-  const base = performance.now();
-  plateRec = { kind, L, P, v, t0: base / 1000 + 1, offline: true };
+  const list = await encoders(W, H);
+  if (!list.length) { plateSay(job, 'no video maker here, filming live instead'); return false; }
+  let lastErr = null;
+  for (const enc of list) {
+    try { await recordWith(job, kind, L, P, v, frames, W, H, enc, Muxer, ArrayBufferTarget); return true; }
+    catch (e) { lastErr = e; console.error('carousel video', enc.cfg.codec, enc.cfg.hardwareAcceleration, e); plateSay(job, `${enc.cfg.codec} didn't work (${e.message || e}), trying another`); }
+  }
+  throw lastErr || new Error('no video maker worked');
+}
+async function recordWith(job, kind, L, P, v, frames, W, H, enc, Muxer, ArrayBufferTarget) {
+  const label = `${kind === 'turn' ? 'turning' : 'still'} wheel`, how = enc.cfg.codec.startsWith('avc') ? 'H.264' : 'VP9';
+  plateRec = { kind, L, P, v, t0: performance.now() / 1000 + 1, offline: true };
   serverView();   // no window-only drawing while recording
-  const enc = await encoderFor(W, H);
-  if (!enc) { plateRec = null; serverView(); return false; }
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({ target, video: { codec: enc.mux, width: W, height: H, frameRate: 30 }, fastStart: 'in-memory' });
-  let err = null;
-  const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { err = e; } });
+  let err = null, outAt = performance.now();
+  const encoder = new VideoEncoder({ output: (chunk, meta) => { outAt = performance.now(); muxer.addVideoChunk(chunk, meta); }, error: (e) => { err = e; } });
   encoder.configure(enc.cfg);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { alpha: false }); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   const blur = kind === 'turn' ? 6 : 1, shutter = 0.5;   // motion blur: 6 looks across half of each frame's time
+  const stalled = () => { if (err) throw err; if (performance.now() - outAt > 20000) throw new Error('the video maker stopped answering'); };
   studioSize(true);
   try {
+    plateSay(job, `${label}: starting (${how})`);
     for (let i = 0; i < frames; i++) {
       for (let k = 0; k < blur; k++) {
         const t = (plateRec.t0 + (i + (blur > 1 ? k / blur * shutter : 0)) / 30) * 1000;
@@ -2027,18 +2041,23 @@ async function recordOffline(job, kind, L, P, v, frames) {
       const vf = new VideoFrame(c, { timestamp: Math.round(i * 1e6 / 30), duration: Math.round(1e6 / 30) });
       encoder.encode(vf, { keyFrame: i % 30 === 0 });   // a fresh start every second, so the TV can jump around in it
       vf.close();
-      if (err) throw err;
-      while (encoder.encodeQueueSize > 3) await sleep(5);
+      if (i === 0) outAt = performance.now();
+      while (encoder.encodeQueueSize > 3) { stalled(); await sleep(5); }
+      stalled();
       if (i % 5 === 4) await sleep(0);   // let the page breathe
-      if (i % 30 === 29) core.post('/api/plate/progress', { job: job.id, text: `${kind === 'turn' ? 'turning' : 'still'} wheel ${Math.round(100 * (i + 1) / frames)}%` }).catch(() => {});
+      if (i % 10 === 9) plateSay(job, `${label} ${Math.round(100 * (i + 1) / frames)}% (${how})`);
     }
-    await encoder.flush(); encoder.close(); muxer.finalize();
-  } finally { studioSize(false); }
+    await Promise.race([encoder.flush(), sleep(60000).then(() => { throw new Error('the video maker didn\'t finish'); })]);
+    muxer.finalize();
+  } finally {
+    studioSize(false);
+    try { encoder.close(); } catch (e) { /* closed */ }
+  }
+  plateSay(job, `${label}: saving`);
   const blob = new Blob([target.buffer], { type: 'video/mp4' });
   const q = new URLSearchParams({ job: job.id, kind, length: L, v });
   const res = await fetch('/api/plate/upload?' + q, { method: 'POST', headers: { 'X-Screen-Token': RENDER_KEY, 'Content-Type': blob.type }, body: blob });
   if (!res.ok) throw new Error('saving the ' + kind + ' video: ' + res.status);
-  return true;
 }
 async function recordLive(job, kind, L, P, v) {   // older browsers: film the live picture in real time
   const mime = ['video/mp4;codecs=avc1.42E01F', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm']

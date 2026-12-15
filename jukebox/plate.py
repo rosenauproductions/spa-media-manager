@@ -42,7 +42,8 @@ def info() -> dict:
     with _lock:
         making = _job is not None
         progress = _job.get("progress", "") if _job else ""
-    return {**m, "stale": bool(m.get("hash")) and m.get("hash") != look_hash(look), "making": making, "progress": progress,
+        waiting = bool(_job) and "taken" not in _job and time.time() - _job["at"] > 45
+    return {**m, "stale": bool(m.get("hash")) and m.get("hash") != look_hash(look), "making": making, "progress": progress, "waiting": waiting,
             "files": {k: f"/plate/{m[k]}" for k in KINDS if m.get(k)}}
 
 
@@ -62,6 +63,7 @@ def pending() -> bool:
 def job() -> dict | None:
     with _lock:
         if _job and time.time() >= _job["at"]:
+            _job.setdefault("taken", time.time())
             return {k: _job[k] for k in ("id", "hash")}
     return None
 

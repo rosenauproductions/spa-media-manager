@@ -608,7 +608,11 @@ def plate_fail(body: dict = Body(...)):
 @app.get("/api/plate")
 def plate_info():
     from . import plate
-    return plate.info()
+    i = plate.info()
+    if i.pop("waiting", False):   # nobody has picked the job up: say why, if the 3D browser knows
+        r = stream.renderer
+        i["progress"] = "the media server's hidden 3D browser hasn't started" + (f": {r.error}" if r.error else (f" ({r.note})" if r.note else ""))
+    return i
 
 
 @app.post("/api/admin/plate/make", dependencies=[Depends(admin)])
