@@ -523,6 +523,7 @@ def test_recording_uses_the_strong_card_and_can_stop(b):
     from jukebox import stream
     c = TestClient(__import__("jukebox.server", fromlist=["app"]).app)
     c.post("/api/admin/login", json={"pin": "4321"})
+    c.post("/api/admin/plate/stop")   # (an earlier test may have left one asked for)
     assert not stream.Renderer._fast_wanted({})
     job = c.post("/api/admin/plate/make").json()["job"]
     assert stream.Renderer._fast_wanted({})
