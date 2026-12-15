@@ -713,6 +713,8 @@ def stream_backdrop_get():
 
 @app.on_event("startup")
 def _start_stream():
+    from . import plate
+    plate.maybe_auto(config.load().get("look", {}), delay=20)   # a recording cut short by a restart starts again
     stream.renderer.sync()
     threading.Thread(target=atlas_warm, daemon=True).start()   # disc pictures ready before the TV asks
 

@@ -69,10 +69,10 @@ def job() -> dict | None:
     return None
 
 
-def maybe_auto(look: dict) -> None:
+def maybe_auto(look: dict, delay: float = 12) -> None:
     """With the video carousel on, a change that shows in the video makes new ones."""
     if (look or {}).get("vplate") and meta().get("hash") != look_hash(look):
-        want(delay=12)
+        want(delay=delay)
 
 
 def save(job_id: str, kind: str, data: bytes, mime: str, length: float, discs_per_s: float) -> dict:
