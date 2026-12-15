@@ -597,8 +597,43 @@ function discMaterial(map) {
   return m;
 }
 const discEdge = new THREE.MeshStandardMaterial({ color: 0x34373c, metalness: 0.3, roughness: 0.6, envMapIntensity: 0.3 });
-// the underside of a CD: bare silver that throws a rainbow where the light catches it
-const discData = new THREE.MeshPhysicalMaterial({ color: 0xd9dde3, metalness: 1, roughness: 0.16, iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 900], envMapIntensity: 1.2 });
+// the underside of a CD (after Chris's photo): silver with rainbow streaks fanning out from the middle in
+// opposite pairs, a clear plastic hub with a grey mirror band, a pale rim. Iridescence on top makes it shimmer.
+function cdTexture() {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d'), m = S / 2;
+  const fans = [[0.6, 1], [3.75, 1], [2.15, 0.55], [5.3, 0.55]];   // where the rainbows sit (radians) and how strong
+  for (let i = 0; i < 720; i++) {
+    const a0 = i / 720 * Math.PI * 2, a1 = (i + 1.6) / 720 * Math.PI * 2;
+    // silver that goes light and dark around the disc, like brushed metal under a lamp
+    const L = 168 + 40 * Math.cos(2 * a0 - 0.9) + 14 * Math.cos(6 * a0);
+    let r = L, gg = L + 2, b = L + 6;
+    for (const [at, k] of fans) {
+      let d = Math.atan2(Math.sin(a0 - at), Math.cos(a0 - at));   // -π..π from the fan's middle
+      const w = Math.exp(-(d * d) / (2 * 0.2 * 0.2)) * k;
+      if (w < 0.01) continue;
+      const hue = (d / 0.55 + 0.5) * 300;   // red → yellow → green → blue → violet across the fan
+      const [hr, hg, hb] = hsl(hue, 0.95, 0.62);
+      r = r * (1 - w) + hr * w; gg = gg * (1 - w) + hg * w; b = b * (1 - w) + hb * w;
+    }
+    g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`;
+    g.beginPath(); g.moveTo(m, m); g.arc(m, m, m, a0, a1); g.closePath(); g.fill();
+  }
+  const ring = (r0, r1, col) => { g.fillStyle = col; g.beginPath(); g.arc(m, m, r1 * m, 0, Math.PI * 2); g.arc(m, m, r0 * m, 0, Math.PI * 2, true); g.fill(); };
+  ring(0.985, 1, 'rgb(205,208,214)');          // the rim
+  ring(0.34, 0.37, 'rgb(120,122,128)');         // edge of the data area
+  ring(0.29, 0.34, 'rgb(95,97,102)');           // the grey mirror band
+  ring(0.125, 0.29, 'rgb(225,227,232)');        // clear plastic hub
+  ring(0.0, 0.125, 'rgb(20,20,22)');            // the hole
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+  function hsl(h, sat, l) {
+    const f = (n) => { const k = (n + h / 30) % 12, a = sat * Math.min(l, 1 - l); return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+    return [f(0), f(8), f(4)];
+  }
+}
+const CD_MAP = cdTexture();
+const discData = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: CD_MAP, metalness: 1, roughness: 0.22, iridescence: 0.5, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 900], envMapIntensity: 1.3 });
 // ---------- turntable: in front of the track ----------
 const TT = new THREE.Vector3(mid.x, B.y0, B.zf - 0.085);
 const ON_TT = new THREE.Vector3(TT.x, TT.y + 0.0335, TT.z);
@@ -755,7 +790,7 @@ readerLight.position.set(RD + 0.027, 0.037, 0.02); tt.add(readerLight);
 // ---------- the CD in the grabber / the one on the turntable ----------
 const heldGeo = new THREE.CylinderGeometry(RD, RD, THICK, 64, 1);
 const heldMat = [steel.clone(), new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.25, roughness: 0.35 }), null];
-heldMat[2] = new THREE.MeshPhysicalMaterial({ color: 0xd9dde3, metalness: 1, roughness: 0.14, iridescence: 1, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 900] });
+heldMat[2] = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: CD_MAP, metalness: 1, roughness: 0.2, iridescence: 0.5, iridescenceIOR: 1.8, iridescenceThicknessRange: [250, 900], envMapIntensity: 1.3 });
 const held = new THREE.Mesh(heldGeo, heldMat);
 held.castShadow = true; held.visible = false; inside.add(held);
 const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, THICK * 1.4, 24), new THREE.MeshStandardMaterial({ color: 0xd0d6dc, metalness: 0.9, roughness: 0.2 }));
@@ -2214,7 +2249,7 @@ if (core.preview) {
 }
 
 // ---------- go ----------
-window.J3D = { scene, v2arm, wheel, tt2, inside, studioStill, get studio() { return studio; }, get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
+window.J3D = { scene, v2arm, wheel, tt2, inside, studioStill, CD_MAP, get studio() { return studio; }, get onTable() { return onTable; }, get N() { return N; }, get tweens() { return tweens.size; }, grip, held, swapTo, arm, get carrying() { return carrying; } };
 $('credit').textContent = cab.credit;
 (async function () {
   try { cabinet = await loadCabinet(); cabinet.visible = showCabinet(); } catch (e) { location.replace('/tv?look=classic'); return; }
