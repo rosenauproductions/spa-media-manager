@@ -609,9 +609,13 @@ def plate_fail(body: dict = Body(...)):
 def plate_info():
     from . import plate
     i = plate.info()
+    r = stream.renderer
     if i.pop("waiting", False):   # nobody has picked the job up: say why, if the 3D browser knows
-        r = stream.renderer
         i["progress"] = "the media server's hidden 3D browser hasn't started" + (f": {r.error}" if r.error else (f" ({r.note})" if r.note else ""))
+    if i.pop("quiet", False):     # picked up, then nothing: what the 3D browser last said
+        d = r.diag or {}
+        i["progress"] = (i.get("progress") or "picked up") + f" … then no news for a while (3D browser: {'running' if r.proc and r.proc.poll() is None else 'not running'}"
+        i["progress"] += (f", {d.get('detail')}" if d.get("detail") else "") + (f", {r.error}" if r.error else "") + ")"
     return i
 
 

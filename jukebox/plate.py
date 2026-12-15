@@ -43,7 +43,8 @@ def info() -> dict:
         making = _job is not None
         progress = _job.get("progress", "") if _job else ""
         waiting = bool(_job) and "taken" not in _job and time.time() - _job["at"] > 45
-    return {**m, "stale": bool(m.get("hash")) and m.get("hash") != look_hash(look), "making": making, "progress": progress, "waiting": waiting,
+        quiet = bool(_job) and "taken" in _job and time.time() - max(_job["taken"], _job.get("said", 0)) > 45
+    return {**m, "stale": bool(m.get("hash")) and m.get("hash") != look_hash(look), "making": making, "progress": progress, "waiting": waiting, "quiet": quiet,
             "files": {k: f"/plate/{m[k]}" for k in KINDS if m.get(k)}}
 
 
@@ -102,7 +103,8 @@ def save(job_id: str, kind: str, data: bytes, mime: str, length: float, discs_pe
 def progress(job_id: str, text: str) -> None:
     with _lock:
         if _job and _job["id"] == job_id:
-            _job["progress"] = str(text)[:80]
+            _job["progress"] = str(text)[:120]
+            _job["said"] = time.time()
 
 
 def fail(job_id: str, why: str) -> None:
