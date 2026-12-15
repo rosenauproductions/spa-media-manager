@@ -450,6 +450,17 @@ def set_settings(body: dict = Body(...)):
             for k in ("color", "edge"):
                 if isinstance(bz.get(k), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", bz[k]):
                     o[k] = bz[k]
+            # the owner's own window shape: corner points in a 1920x1080 picture, each with its rounding
+            pts = bz.get("shape")
+            if isinstance(pts, list) and len(pts) >= 3:
+                o["shape"] = [{"x": round(max(0, min(1920, float(q.get("x", 0)))), 1), "y": round(max(0, min(1080, float(q.get("y", 0)))), 1),
+                               "r": round(max(0, min(400, float(q.get("r", 0)))), 1)} for q in pts[:60] if isinstance(q, dict)]
+            else:
+                o["shape"] = []
+            # a picture to fill the frame with (uploaded below), darkened toward the frame colour by tint %
+            img = bz.get("image")
+            o["image"] = img if isinstance(img, str) and re.fullmatch(r"/bezel-image/[0-9a-f]{12}\.(png|jpg|webp)", img) else ""
+            o["tint"] = round(max(0, min(100, float(bz.get("tint", 0)))), 1)
             out["bezel"] = o
         if isinstance(lk.get("title"), dict):   # the jukebox title as a flat overlay
             tt = lk["title"]
@@ -606,6 +617,31 @@ def plate_make():
     j = plate.want()
     stream.renderer.sync()
     return {"job": j["id"]}
+
+
+@app.post("/api/admin/bezel/image", dependencies=[Depends(admin)])
+async def bezel_image(request: Request):
+    """A picture for the frame (raw body). Kept under its content's hash, so the TV can keep it forever."""
+    import hashlib
+    data = await request.body()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise BrainError("The picture must be under 15 MB")
+    ext = "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "jpg" if data[:3] == b"\xff\xd8\xff" else "webp" if data[8:12] == b"WEBP" else ""
+    if not ext:
+        raise BrainError("Use a PNG, JPEG or WebP picture")
+    d = config.DATA_DIR / "bezel"
+    d.mkdir(parents=True, exist_ok=True)
+    name = f"{hashlib.sha1(data).hexdigest()[:12]}.{ext}"
+    (d / name).write_bytes(data)
+    return {"url": f"/bezel-image/{name}"}
+
+
+@app.get("/bezel-image/{name}")
+def bezel_image_file(name: str):
+    f = config.DATA_DIR / "bezel" / name
+    if not re.fullmatch(r"[0-9a-f]{12}\.(png|jpg|webp)", name) or not f.exists():
+        raise HTTPException(404, "No such picture")
+    return FileResponse(f, headers={"Cache-Control": "public, max-age=31536000"})
 
 
 @app.get("/plate/{name}")

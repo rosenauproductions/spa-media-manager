@@ -1889,10 +1889,29 @@ function placeBezel() {
   const hole = td > 1 && tw > 1
     ? `M${L + rc},${T} L${cx - tw / 2 - r},${T} Q${cx - tw / 2},${T} ${cx - tw / 2},${T + r} L${cx - tw / 2},${T + td} L${cx + tw / 2},${T + td} L${cx + tw / 2},${T + r} Q${cx + tw / 2},${T} ${cx + tw / 2 + r},${T} `
     : `M${L + rc},${T} `;
-  const path = `${hole}L${R - rc},${T} Q${R},${T} ${R},${T + rc} L${R},${Bm - rc} Q${R},${Bm} ${R - rc},${Bm} L${L + rc},${Bm} Q${L},${Bm} ${L},${Bm - rc} L${L},${T + rc} Q${L},${T} ${L + rc},${T} Z`;
+  const path = Array.isArray(z.shape) && z.shape.length >= 3 ? shapePath(z.shape)   // the owner's own drawn shape
+    : `${hole}L${R - rc},${T} Q${R},${T} ${R},${T + rc} L${R},${Bm - rc} Q${R},${Bm} ${R - rc},${Bm} L${L + rc},${Bm} Q${L},${Bm} ${L},${Bm - rc} L${L},${T + rc} Q${L},${T} ${L + rc},${T} Z`;
   const col = /^#[0-9a-f]{6}$/i.test(z.color || '') ? z.color : '#1a1a1e', edge = /^#[0-9a-f]{6}$/i.test(z.edge || '') ? z.edge : '#c8c8d0';
-  bezelEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path fill-rule="evenodd" fill="${col}" d="M0,0 H${W} V${H} H0 Z ${path}"/>`
+  const frame = `M0,0 H${W} V${H} H0 Z ${path}`, img = /^\/bezel-image\/[0-9a-f]{12}\.(png|jpg|webp)$/.test(z.image || '') ? z.image : '';
+  // a picture fill: it covers the screen (cropped, not stretched) and shows only on the frame
+  const fill = img
+    ? `<defs><pattern id="bz-img" patternUnits="userSpaceOnUse" width="${W}" height="${H}"><image href="${img}" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/></pattern></defs>`
+      + `<path fill-rule="evenodd" fill="url(#bz-img)" d="${frame}"/>` + (z.tint ? `<path fill-rule="evenodd" fill="${col}" fill-opacity="${z.tint / 100}" d="${frame}"/>` : '')
+    : `<path fill-rule="evenodd" fill="${col}" d="${frame}"/>`;
+  bezelEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${fill}`
     + `<path fill="none" stroke="${edge}" stroke-width="${(z.line ?? 4)}" stroke-linejoin="round" d="${path}"/></svg>`;
+}
+// the window as corner points (1920x1080 picture), each corner rounded by its own r
+function shapePath(pts) {
+  const n = pts.length, d = [];
+  for (let i = 0; i < n; i++) {
+    const v = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    const la = Math.hypot(a.x - v.x, a.y - v.y) || 1, lb = Math.hypot(b.x - v.x, b.y - v.y) || 1;
+    const r = Math.min(+v.r || 0, la / 2, lb / 2);
+    const p1 = [v.x + (a.x - v.x) / la * r, v.y + (a.y - v.y) / la * r], p2 = [v.x + (b.x - v.x) / lb * r, v.y + (b.y - v.y) / lb * r];
+    d.push(`${i ? 'L' : 'M'}${p1[0].toFixed(1)},${p1[1].toFixed(1)}`, r > 0 ? `Q${v.x},${v.y} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}` : '');
+  }
+  return d.join(' ') + ' Z';
 }
 function cssFlip(w) { if (w.el && overlayCards()) w.el.style.transform = `rotateX(${-w.flip.rotation.x}rad)`; }
 function showOverlayCards() {

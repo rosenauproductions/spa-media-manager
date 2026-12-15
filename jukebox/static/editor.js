@@ -28,7 +28,8 @@
       R('light.bright', 'Overall brightness', 0.3, 2.5, 0.05, 1, pct), R('light.room', 'Room light', 0, 3, 0.05, 1, pct), R('light.lamp', 'Lamp inside', 0, 3, 0.05, 1, pct),
       R('light.color', 'Coloured light from the tubes', 0, 3, 0.05, 1, pct), R('light.glow', 'Glow (media server picture)', 0, 4, 0.1, 1, pct), R('light.speed', 'Colour change speed', 0, 5, 0.1, 1, pct)] },
     bezel: { name: 'Flat bezel', note: 'A flat frame round the 3D. With it on, the cabinet is hidden and the cards lie flat.', fields: [
-      C('bezel.on', 'Show the bezel', false), K('bezel.color', 'Frame colour', '#1a1a1e'), K('bezel.edge', 'Edge line colour', '#c8c8d0'),
+      C('bezel.on', 'Show the bezel', false), { type: 'shape' }, { type: 'bzimage' }, R('bezel.tint', 'Picture darkened toward the frame colour', 0, 100, 1, 0, (n) => n + '%'),
+      K('bezel.color', 'Frame colour', '#1a1a1e'), K('bezel.edge', 'Edge line colour', '#c8c8d0'),
       R('bezel.side', 'Sides', 0, 20, 0.25, 3), R('bezel.top', 'Top', 0, 30, 0.25, 12), R('bezel.bottom', 'Bottom', 0, 40, 0.25, 17),
       R('bezel.tabw', 'Top tab width (0 = none)', 0, 80, 0.5, 38), R('bezel.tabd', 'Top tab depth', 0, 25, 0.25, 8), R('bezel.round', 'Round corners', 0, 10, 0.25, 2), R('bezel.line', 'Edge line thickness', 0, 20, 0.5, 4)] },
     title: { name: 'Title', note: 'Drag it on the picture to move it.', fields: [
@@ -80,6 +81,7 @@
   // ---------- the panel: only the picked item's settings ----------
   function showItem(item) {
     sel = ITEMS[item] ? item : 'view';
+    if (sel !== 'bezel' && shapeEdit) { shapeEdit = false; shapePick = -1; drawHandles(); }
     const it = ITEMS[sel];
     $('p-title').textContent = it.name; $('p-note').textContent = it.note || '';
     document.querySelectorAll('#chips button').forEach((b) => b.classList.toggle('on', b.dataset.i === sel));
@@ -89,6 +91,8 @@
   }
   function field(f) {
     if (f.type === 'plate') return platePanel();
+    if (f.type === 'shape') return shapePanel();
+    if (f.type === 'bzimage') return imagePanel();
     const cur = get(f.k), v = cur === undefined ? f.d : cur;
     if (f.type === 'check') {
       const l = document.createElement('label'); l.className = 'chk';
@@ -118,6 +122,127 @@
     }
     l.appendChild(i); return l;
   }
+  // ---------- the frame's own shape: corner points dragged on the picture ----------
+  // Points live in a 1920x1080 picture (the frame's own drawing), each with its own corner rounding.
+  let shapeEdit = false, shapePick = -1;
+  function simpleShape() {   // the frame as the sliders make it, as points to start from
+    const z = look.bezel || {}, W = 1920, H = 1080, f = (v, d) => (v ?? d) / 100;
+    const L = W * f(z.side, 3), R = W - L, T = H * f(z.top, 12), B = H - H * f(z.bottom, 17);
+    const tw = W * f(z.tabw, 38), td = H * f(z.tabd, 8), cx = W / 2, rc = Math.min(H * f(z.round, 2), (B - T) / 3), r = Math.min(td, H * 0.05, tw / 4);
+    const pts = [{ x: L, y: T, r: rc }];
+    if (tw > 1 && td > 1) pts.push({ x: cx - tw / 2, y: T, r }, { x: cx - tw / 2, y: T + td, r: 0 }, { x: cx + tw / 2, y: T + td, r: 0 }, { x: cx + tw / 2, y: T, r });
+    pts.push({ x: R, y: T, r: rc }, { x: R, y: B, r: rc }, { x: L, y: B, r: rc });
+    return pts.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y), r: Math.round(q.r) }));
+  }
+  const shapePts = () => (Array.isArray(get('bezel.shape')) && get('bezel.shape').length >= 3 ? get('bezel.shape') : null);
+  function shapePanel() {
+    const box = document.createElement('div'); box.className = 'platebox';
+    const p = document.createElement('p'); p.className = 'small dim';
+    p.textContent = 'Draw your own window: drag the dots on the picture. Tap a line to add a dot; tap a dot to pick it, then set its rounding or remove it.';
+    const go = document.createElement('button'); go.className = 'ghost';
+    const reset = document.createElement('button'); reset.className = 'ghost'; reset.textContent = 'Back to the simple frame';
+    const rr = document.createElement('label'); rr.className = 'f';
+    const rIn = document.createElement('input'); rIn.type = 'range'; rIn.min = 0; rIn.max = 300; rIn.step = 1;
+    const rLab = document.createElement('div'); rLab.className = 'lab'; rLab.innerHTML = '<span>Rounding of the picked corner</span><span class="val"></span>';
+    const del = document.createElement('button'); del.className = 'ghost'; del.textContent = 'Remove the picked dot';
+    rr.append(rLab, rIn);
+    const sync = () => {
+      const pts = shapePts();
+      go.textContent = shapeEdit ? 'Done drawing' : (pts ? 'Edit the shape' : 'Draw my own shape');
+      p.textContent = shapeEdit ? 'Drag the dots on the picture. Tap a line to add a dot; tap a dot to pick it, then set its rounding or remove it.'
+        : pts ? 'Your own shape is on (the Sides, Top, Bottom and tab sliders below don\'t change it).' : 'Draw your own window shape instead of the simple frame.';
+      reset.style.display = pts ? '' : 'none';
+      const q = pts && pts[shapePick];
+      rr.style.display = del.style.display = shapeEdit && q ? '' : 'none';
+      if (q) { rIn.value = q.r; rLab.querySelector('.val').textContent = Math.round(q.r) + ' px'; }
+      del.disabled = !pts || pts.length <= 3;
+    };
+    go.onclick = () => {
+      if (!shapeEdit && !shapePts()) { set('bezel.shape', simpleShape()); set('bezel.on', true); changed(); }
+      shapeEdit = !shapeEdit; shapePick = -1; showItem('bezel'); drawHandles();
+    };
+    reset.onclick = () => { set('bezel.shape', []); shapeEdit = false; shapePick = -1; changed(); drawHandles(); sync(); };
+    rIn.oninput = () => { const pts = shapePts(); if (pts && pts[shapePick]) { pts[shapePick].r = +rIn.value; changed(); drawHandles(); sync(); } };
+    del.onclick = () => { const pts = shapePts(); if (pts && pts.length > 3 && shapePick >= 0) { pts.splice(shapePick, 1); shapePick = -1; changed(); drawHandles(); sync(); } };
+    shapePanel.sync = sync;
+    const row = document.createElement('div'); row.className = 'row'; row.append(go, reset);
+    box.append(p, row, rr, del); sync();
+    return box;
+  }
+  // the dots, drawn over the preview in the frame's own 1920x1080 space
+  const NS = 'http://www.w3.org/2000/svg';
+  let hsvg = null;
+  function drawHandles() {
+    if (!hsvg) {
+      hsvg = document.createElementNS(NS, 'svg'); hsvg.id = 'shape-ed'; hsvg.setAttribute('viewBox', '0 0 1920 1080'); hsvg.setAttribute('preserveAspectRatio', 'none');
+      document.querySelector('.stage').appendChild(hsvg);
+      hsvg.addEventListener('pointerdown', handleDown);
+    }
+    const pts = shapePts();
+    hsvg.style.display = shapeEdit && pts ? '' : 'none';
+    hsvg.innerHTML = '';
+    if (!shapeEdit || !pts) return;
+    const line = document.createElementNS(NS, 'polygon');
+    line.setAttribute('points', pts.map((q) => q.x + ',' + q.y).join(' ')); line.setAttribute('class', 'sh-line');
+    hsvg.appendChild(line);
+    pts.forEach((q, i) => {
+      const c = document.createElementNS(NS, 'circle');
+      c.setAttribute('cx', q.x); c.setAttribute('cy', q.y); c.setAttribute('r', i === shapePick ? 26 : 20);
+      c.setAttribute('class', 'sh-dot' + (i === shapePick ? ' on' : '')); c.dataset.i = i;
+      hsvg.appendChild(c);
+    });
+  }
+  function toShape(e) {
+    const r = hsvg.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(1920, (e.clientX - r.left) / r.width * 1920)), y: Math.max(0, Math.min(1080, (e.clientY - r.top) / r.height * 1080)) };
+  }
+  function handleDown(e) {
+    const pts = shapePts(); if (!pts) return;
+    e.preventDefault();
+    let i = e.target.dataset && e.target.dataset.i !== undefined ? +e.target.dataset.i : -1;
+    const at = toShape(e);
+    if (i < 0) {   // on (or near) a line: add a dot there
+      let best = -1, bd = 1e9;
+      pts.forEach((a, k) => {
+        const b = pts[(k + 1) % pts.length], dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / L2));
+        const d = Math.hypot(a.x + t * dx - at.x, a.y + t * dy - at.y);
+        if (d < bd) { bd = d; best = k; }
+      });
+      if (bd > 60) { shapePick = -1; drawHandles(); shapePanel.sync && shapePanel.sync(); return; }
+      pts.splice(best + 1, 0, { x: Math.round(at.x), y: Math.round(at.y), r: 0 }); i = best + 1; changed();
+    }
+    shapePick = i; drawHandles(); shapePanel.sync && shapePanel.sync();
+    const move = (ev) => { const p = toShape(ev); pts[i].x = Math.round(p.x); pts[i].y = Math.round(p.y); drawHandles(); toPreview(); };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); changed(); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  }
+  // a picture to fill the frame with
+  function imagePanel() {
+    const box = document.createElement('div'); box.className = 'platebox';
+    const p = document.createElement('p'); p.className = 'small dim';
+    const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.style.display = 'none';
+    const pick = document.createElement('button'); pick.className = 'ghost'; pick.textContent = 'Fill with a picture…';
+    const off = document.createElement('button'); off.className = 'ghost'; off.textContent = 'Plain colour instead';
+    const sync = () => { const has = !!get('bezel.image'); p.textContent = has ? 'The frame shows your picture (covering the screen, cropped to fit).' : 'Fill the frame with a picture: wood, chrome, a poster…'; off.style.display = has ? '' : 'none'; };
+    pick.onclick = () => file.click();
+    file.onchange = async () => {
+      const f = file.files[0]; if (!f) return;
+      p.textContent = 'Sending the picture…';
+      try {
+        const r = await fetch('/api/admin/bezel/image', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f });
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(b.detail || r.statusText);
+        set('bezel.image', b.url); set('bezel.on', true); changed(); toast('Picture set'); showItem('bezel'); return;
+      } catch (e) { toast(e.message); }
+      file.value = ''; sync();
+    };
+    off.onclick = () => { set('bezel.image', ''); changed(); sync(); };
+    const row = document.createElement('div'); row.className = 'row'; row.append(pick, off);
+    box.append(p, row, file); sync();
+    return box;
+  }
+
   // the recorded carousel: the media server films the wheel once in top quality; the TV plays that film and
   // draws only the arm, turntable and disc live
   function platePanel() {
@@ -142,6 +267,7 @@
   }
   $('p-reset').onclick = () => {
     for (const f of ITEMS[sel].fields) if (f.k) set(f.k, f.d);
+    if (sel === 'bezel') { set('bezel.shape', []); set('bezel.image', ''); shapeEdit = false; drawHandles(); }
     changed(); showItem(sel);
   };
 
