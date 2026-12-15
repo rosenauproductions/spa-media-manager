@@ -42,7 +42,7 @@ def info() -> dict:
     with _lock:
         making = _job is not None
         progress = _job.get("progress", "") if _job else ""
-        waiting = bool(_job) and "taken" not in _job and time.time() - _job["at"] > 45
+        waiting = bool(_job) and "taken" not in _job and time.time() - _job["at"] > 30
         quiet = bool(_job) and "taken" in _job and time.time() - max(_job["taken"], _job.get("said", 0)) > 45
     return {**m, "stale": bool(m.get("hash")) and m.get("hash") != look_hash(look), "making": making, "progress": progress, "waiting": waiting, "quiet": quiet,
             "files": {k: f"/plate/{m[k]}" for k in KINDS if m.get(k)}}

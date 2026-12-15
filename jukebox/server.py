@@ -611,7 +611,9 @@ def plate_info():
     i = plate.info()
     r = stream.renderer
     if i.pop("waiting", False):   # nobody has picked the job up: say why, if the 3D browser knows
-        i["progress"] = "the media server's hidden 3D browser hasn't started" + (f": {r.error}" if r.error else (f" ({r.note})" if r.note else ""))
+        alive = bool(r.proc and r.proc.poll() is None)
+        i["progress"] = ("the media server's hidden 3D browser is still loading the 3D (can take a minute or two)" if alive
+                         else "the media server's hidden 3D browser isn't running") + (f": {r.error}" if r.error else (f" ({r.note})" if r.note else ""))
     if i.pop("quiet", False):     # picked up, then nothing: what the 3D browser last said
         d = r.diag or {}
         i["progress"] = (i.get("progress") or "picked up") + f" … then no news for a while (3D browser: {'running' if r.proc and r.proc.poll() is None else 'not running'}"
