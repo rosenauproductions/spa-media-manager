@@ -100,11 +100,14 @@ def save(job_id: str, kind: str, data: bytes, mime: str, length: float, discs_pe
     return {"ok": True, "done": done}
 
 
-def progress(job_id: str, text: str) -> None:
+def progress(job_id: str, text: str) -> bool:
+    """Note how far it is; False tells the 3D browser this recording was replaced (stop it)."""
     with _lock:
         if _job and _job["id"] == job_id:
             _job["progress"] = str(text)[:120]
             _job["said"] = time.time()
+            return True
+    return False
 
 
 def fail(job_id: str, why: str) -> None:

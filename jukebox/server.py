@@ -593,8 +593,7 @@ async def plate_upload(request: Request, job: str, kind: str, length: float, v: 
 @app.post("/api/plate/progress", dependencies=[Depends(_render_key)])
 def plate_progress(body: dict = Body(...)):
     from . import plate
-    plate.progress(str(body.get("job") or ""), str(body.get("text") or ""))
-    return {"ok": True}
+    return {"ok": True, "current": plate.progress(str(body.get("job") or ""), str(body.get("text") or ""))}
 
 
 @app.post("/api/plate/fail", dependencies=[Depends(_render_key)])

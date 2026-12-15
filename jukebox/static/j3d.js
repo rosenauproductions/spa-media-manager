@@ -1999,7 +1999,8 @@ async function encoders(w, h) {   // H.264 if this browser can make it (every TV
   }
   return list;
 }
-const plateSay = (job, text) => core.post('/api/plate/progress', { job: job.id, text }).catch(() => {});
+const plateSay = (job, text) => core.post('/api/plate/progress', { job: job.id, text })
+  .then((r) => { if (r && r.current === false) job.replaced = true; }).catch(() => {});   // asked again meanwhile: stop this one
 async function recordOffline(job, kind, L, P, v, frames) {
   const [ow, oh] = outputSize(), W = ow & ~1, H = oh & ~1;   // the whole picture (the TV lays it under its own); even sizes
   plateSay(job, 'getting the best picture ready');
@@ -2010,7 +2011,7 @@ async function recordOffline(job, kind, L, P, v, frames) {
   let lastErr = null;
   for (const enc of list) {
     try { await recordWith(job, kind, L, P, v, frames, W, H, enc, Muxer, ArrayBufferTarget); return true; }
-    catch (e) { lastErr = e; console.error('carousel video', enc.cfg.codec, enc.cfg.hardwareAcceleration, e); plateSay(job, `${enc.cfg.codec} didn't work (${e.message || e}), trying another`); }
+    catch (e) { if (job.replaced) throw e; lastErr = e; console.error('carousel video', enc.cfg.codec, enc.cfg.hardwareAcceleration, e); plateSay(job, `${enc.cfg.codec} didn't work (${e.message || e}), trying another`); }
   }
   throw lastErr || new Error('no video maker worked');
 }
@@ -2046,6 +2047,7 @@ async function recordWith(job, kind, L, P, v, frames, W, H, enc, Muxer, ArrayBuf
       stalled();
       if (i % 5 === 4) await sleep(0);   // let the page breathe
       if (i % 10 === 9) plateSay(job, `${label} ${Math.round(100 * (i + 1) / frames)}% (${how})`);
+      if (job.replaced) throw new Error('replaced');
     }
     await Promise.race([encoder.flush(), sleep(60000).then(() => { throw new Error('the video maker didn\'t finish'); })]);
     muxer.finalize();
@@ -2108,6 +2110,7 @@ async function recordPlates(job) {
       plateRec = null;
     }
   } catch (e) {
+    if (job.replaced) return;   // a newer recording was asked for: the watcher picks it up next
     lastError = 'carousel video: ' + (e.message || e);
     core.post('/api/plate/fail', { job: job.id, why: String(e.message || e) }).catch(() => {});
   } finally {
