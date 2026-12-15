@@ -128,16 +128,16 @@
     box.append(msg, go);
     async function poll() {
       if (!box.isConnected) return;
-      let i; try { i = await api('/api/plate'); } catch (e) { return; }
+      let i; try { i = await api('/api/plate'); } catch (e) { msg.textContent = 'Can\'t reach the jukebox: ' + e.message; setTimeout(poll, 8000); return; }
       const when = i.at ? new Date(i.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
       msg.textContent = i.making ? 'Recording on the media server' + (i.progress ? ': ' + i.progress : '…') + ' It takes a few minutes; the TV keeps the old one until then.'
         : i.error && !i.files.idle ? 'Recording failed: ' + i.error
         : i.files.idle ? `Recorded ${when}${i.stale ? '. The look has changed since; it records again by itself while this is on.' : '.'}` + (i.error ? ' Last try failed: ' + i.error : '')
         : 'Not recorded yet. Switch it on (or tap Record) and the media server makes it; the media server drawing must be able to start.';
       go.disabled = !!i.making;
-      if (i.making) setTimeout(poll, 3000);
+      setTimeout(poll, i.making ? 3000 : 8000);   // keeps watching while this panel is open
     }
-    poll();
+    setTimeout(poll, 0);   // once the panel is on the page
     return box;
   }
   $('p-reset').onclick = () => {
