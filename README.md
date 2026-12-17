@@ -52,6 +52,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **AirPlay to SpaCast (Speakers tab):** iPhones, iPads and Macs see "SpaCast" in their AirPlay list. **Music only** (default) plays their music on SpaCast's speakers. **Music and screen mirroring** also shows their screen on the TV (UxPlay; the video is handed to SpaCast's screen player, so your videos come back when they stop). SpaCast's own music pauses while they play and carries on afterwards. **Off** hides SpaCast from AirPlay.
 
+**Bluetooth to SpaCast (Speakers tab, off by default):** phones play to SpaCast like a Bluetooth speaker. Tap **Pair a phone** to let a new phone pair for 3 minutes; paired phones reconnect any time. **Music only** (default) plays a phone's sound only while it reports music playing (AVRCP), so notification sounds stay silent; calls are never offered. Turning it on the first time needs one reboot (the faster-boot setup had the Bluetooth chip off).
+
 **Videos never make sound.** Music owns the speakers.
 
 **Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Branding**.

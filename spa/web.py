@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes, power, autoplay
-from . import session, sleep, recovery, appointments, airplay_in
+from . import session, sleep, recovery, appointments, airplay_in, bluetooth_in
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -41,6 +41,7 @@ async def lifespan(_app):
         sleep.start_thread()
         recovery.watchdog.start()
         appointments.start_thread()
+        bluetooth_in.watcher.start()
     yield
 
 
@@ -720,6 +721,43 @@ def airplay_in_put(body: dict = Body(...)):
     if not r.get("ok"):
         bad(r.get("output") or "Couldn't change the AirPlay receiver")
     return airplay_in.public()
+
+
+@app.get("/api/bluetooth-in")
+def bluetooth_in_get():
+    return bluetooth_in.public()
+
+
+@app.put("/api/bluetooth-in")
+def bluetooth_in_put(body: dict = Body(...)):
+    before = bluetooth_in.settings()
+    s = bluetooth_in.save_settings(body)
+    res = {"ok": True, "reboot": False}
+    if s["enabled"] != before["enabled"] or s["name"] != before["name"]:
+        res = bluetooth_in.apply(s)
+        if not res["ok"]:
+            bad(res["output"] or "Couldn't change Bluetooth")
+    return {**bluetooth_in.public(), "reboot": res["reboot"]}
+
+
+@app.post("/api/bluetooth-in/pair")
+def bluetooth_in_pair():
+    try:
+        return bluetooth_in.open_pairing()
+    except RuntimeError as e:
+        bad(str(e))
+
+
+@app.post("/api/bluetooth-in/forget")
+def bluetooth_in_forget(body: dict = Body(...)):
+    mac = str(body.get("mac", "")).upper()
+    if not re.fullmatch(r"([0-9A-F]{2}:){5}[0-9A-F]{2}", mac):
+        bad("Bad address")
+    try:
+        bluetooth_in.forget(mac)
+    except RuntimeError as e:
+        bad(str(e))
+    return bluetooth_in.public()
 
 
 @app.get("/api/airplay")

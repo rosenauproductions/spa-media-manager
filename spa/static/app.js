@@ -382,6 +382,47 @@ function airplayInCard() {
   return card;
 }
 
+// ---------------- Bluetooth to SpaCast (receiver) ----------------
+function bluetoothInCard() {
+  const card = h("div", { class: "card" }, h("h2", {}, "Bluetooth to SpaCast"));
+  const body = h("div"); card.append(body);
+  async function load() {
+    const b = await api("/api/bluetooth-in").catch(() => null);
+    if (!b) return card.remove();
+    body.innerHTML = "";
+    const en = h("input", { type: "checkbox", checked: b.enabled }), mo = h("input", { type: "checkbox", checked: b.music_only });
+    const name = h("input", { type: "text", value: b.name, maxlength: 40 });
+    const save = async (extra = {}) => {
+      const r = await act(() => api("/api/bluetooth-in", { method: "PUT", body: { enabled: en.checked, music_only: mo.checked, name: name.value, ...extra } }), "Saved");
+      if (r && r.reboot) toast("Reboot the Pi once (Admin → Reboot) to switch Bluetooth on.");
+      load();
+    };
+    en.onchange = () => save(); mo.onchange = () => save();
+    const left = b.pairing_until ? Math.max(0, Math.round(b.pairing_until - Date.now() / 1000)) : 0;
+    body.append(
+      h("p", { class: "small muted" }, "Phones can play to SpaCast like a Bluetooth speaker. SpaCast's own music pauses while a phone plays, and carries on afterwards."),
+      b.installed ? "" : h("p", { class: "small warn" }, "Installs with the next Update (needs internet)."),
+      b.playing ? h("div", { class: "notice good" }, `Now playing from ${b.playing}.`) : "",
+      h("label", { class: "row" }, en, h("div", {}, h("b", {}, "Let phones connect over Bluetooth"), h("div", { class: "small muted" }, "The first time, the Pi needs a reboot."))),
+      h("label", { class: "row" }, mo, h("div", {}, h("b", {}, "Music only (recommended)"), h("div", { class: "small muted" },
+        "Plays a phone's sound only while it says music is playing, so texts, alerts and key clicks stay silent. Calls never come through. A ding during a song can still slip in: use the phone's Do Not Disturb for that."))),
+      b.enabled ? h("div", {},
+        h("div", { class: "row" }, field("Bluetooth name", name), btn("Rename", () => save(), "sm")),
+        h("div", { class: "row", style: "margin-top:8px" },
+          left ? h("span", { class: "ok grow" }, `Pairing open: on the phone, choose “${b.name}” in Bluetooth settings (${Math.ceil(left / 60)} min left).`)
+            : h("span", { class: "small muted grow" }, "New phones can pair only while pairing is open."),
+          left ? "" : btn("Pair a phone", async () => { await act(() => api("/api/bluetooth-in/pair", { body: {} }), "Pairing open for 3 minutes"); load(); }, "primary")),
+        h("h3", {}, "Paired phones"),
+        h("ul", { class: "list" }, ...(b.devices.length ? b.devices.map((d) => h("li", {}, h("div", { class: "t" }, h("b", {}, d.name),
+          h("div", { class: "small muted" }, d.playing ? "Playing" : d.connected ? "Connected" : "Not connected")),
+          btn("Forget", async () => { if (await confirmBox(`Forget ${d.name}? It will need to pair again.`, "Forget")) { await act(() => api("/api/bluetooth-in/forget", { body: { mac: d.mac } }), "Forgotten"); load(); } }, "sm")))
+          : [h("li", { class: "muted" }, "None yet.")]))) : "");
+  }
+  load();
+  const t = setInterval(() => { if (!card.isConnected) return clearInterval(t); if (!document.activeElement || document.activeElement.tagName !== "INPUT") load(); }, 8000);
+  return card;
+}
+
 // ---------------- Massage session timer ----------------
 function fmtLeft(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return hh ? `${hh}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${mm}:${String(ss).padStart(2, "0")}`; }
@@ -1312,7 +1353,7 @@ VIEWS.speakers = async (v) => {
     sonosList, out.last_error ? h("p", { class: "small warn" }, out.last_error) : null,
     h("p", { class: "small muted" }, "Tip: pick a Sonos speaker under AirPlay or under Sonos (direct), not both. AirPlay usually starts faster."),
     isAdmin() ? null : h("p", { class: "small muted" }, "Only admins can change the primary speakers.")));
-  if (isAdmin()) v.append(airplayInCard());
+  if (isAdmin()) v.append(airplayInCard(), bluetoothInCard());
   if (spot) {
     const nameIn = h("input", { type: "text", value: spot.name });
     const fbOn = h("input", { type: "checkbox", checked: spot.fallback.enabled, disabled: !isAdmin() });

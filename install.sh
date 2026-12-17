@@ -224,6 +224,22 @@ if dpkg -s shairport-sync >/dev/null 2>&1; then
   install -m 0755 -o root -g root "$APP/system/airplay-in.sh" /usr/local/bin/spa-airplay-in
   [ -f /etc/shairport-sync.conf.orig ] || cp /etc/shairport-sync.conf /etc/shairport-sync.conf.orig 2>/dev/null || true
 fi
+# Bluetooth to SpaCast (phones play to it like a Bluetooth speaker). Off unless turned on in Admin.
+BT_IN=$(python3 -c "import json;print(1 if json.load(open('$SPA_DATA/settings.json')).get('bluetooth_in',{}).get('enabled') else 0)" 2>/dev/null || echo 0)
+BT_NAME=$(python3 -c "import json;print(json.load(open('$SPA_DATA/settings.json')).get('bluetooth_in',{}).get('name','SpaCast'))" 2>/dev/null || echo SpaCast)
+if [ "${SPA_BLUETOOTH_IN:-1}" = 1 ]; then
+  bt_missing=""; for p in bluez bluez-alsa-utils bluez-tools; do dpkg -s "$p" >/dev/null 2>&1 || bt_missing="$bt_missing $p"; done
+  if [ -n "$bt_missing" ]; then
+    say "Installing Bluetooth receiver (phones → SpaCast):$bt_missing"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y $bt_missing || echo "Bluetooth install failed; try Update again later."
+  fi
+  getent group bluetooth >/dev/null && usermod -aG bluetooth "$SPA_USER" || true  # read phones' play/pause state
+  for u in spa-bt-aplay spa-bt-agent; do install -m 0644 "$APP/system/$u.service" /etc/systemd/system/$u.service; done
+  systemctl daemon-reload
+  # bluez-alsa-utils turns its own services on when installed; SpaCast decides.
+  if [ "$BT_IN" = 1 ]; then /usr/local/sbin/spa-admin bluetooth on "$BT_NAME" || true
+  else systemctl disable --now bluealsa bluealsa-aplay spa-bt-aplay spa-bt-agent >/dev/null 2>&1 || true; fi
+fi
 # Turn on the AirPlay receiver the way Admin has it (default: music only).
 AP_IN=$(python3 -c "import json;a=json.load(open('$SPA_DATA/settings.json')).get('airplay_in',{});print(a.get('mode','music'),a.get('name','SpaCast'))" 2>/dev/null || echo "music SpaCast")
 render "$APP/system/spa-airplay-screen.service" /etc/systemd/system/spa-airplay-screen.service
@@ -320,9 +336,11 @@ dpkg-reconfigure -f noninteractive unattended-upgrades >/dev/null 2>&1 || true
 if [ "${SPA_TRIM:-1}" = 1 ]; then
   say "Faster boot: turning off unused services"
   touch /etc/spacast-trimmed
+  BT_KEEP=""; [ "$BT_IN" = 1 ] && BT_KEEP="bluetooth.service hciuart.service"
   for u in NetworkManager-wait-online.service ModemManager.service bluetooth.service hciuart.service \
            triggerhappy.service triggerhappy.socket cups.service cups-browsed.service cups.socket cups.path \
            man-db.timer e2scrub_reap.service keyboard-setup.service; do
+    case " $BT_KEEP " in *" $u "*) continue ;; esac
     if systemctl is-enabled --quiet "$u" 2>/dev/null; then
       systemctl disable --now "$u" >/dev/null 2>&1 && { grep -qx "$u" /etc/spacast-trimmed || echo "$u" >> /etc/spacast-trimmed; echo "  off: $u"; }
     fi
@@ -334,7 +352,8 @@ CONFIGTXT_T=""; for c in /boot/firmware/config.txt /boot/config.txt; do [ -f "$c
 if [ "${SPA_TRIM:-1}" = 1 ] && [ -n "$CONFIGTXT_T" ]; then
   # No boot delay, no Bluetooth chip (SpaCast doesn't use it; frees the fast serial port).
   grep -q '^boot_delay=' "$CONFIGTXT_T" || echo "boot_delay=0" >> "$CONFIGTXT_T"
-  grep -q '^dtoverlay=disable-bt' "$CONFIGTXT_T" || echo "dtoverlay=disable-bt" >> "$CONFIGTXT_T"
+  # (kept on when "Bluetooth to SpaCast" is turned on in Admin)
+  [ "$BT_IN" = 1 ] || grep -q '^dtoverlay=disable-bt' "$CONFIGTXT_T" || echo "dtoverlay=disable-bt" >> "$CONFIGTXT_T"
 fi
 
 # ---------------------------------------------------------------- TV profile

@@ -41,6 +41,46 @@ case "$cmd" in
               systemctl enable spa-airplay-screen >/dev/null 2>&1; systemctl restart spa-airplay-screen; echo "AirPlay to SpaCast: music and screen" ;;
       *) die "off, music or screen" ;;
     esac ;;
+  bluetooth)
+    # on NAME | off | pair SECONDS | forget MAC | trust-paired
+    C=/boot/firmware/config.txt; [ -f "$C" ] || C=/boot/config.txt
+    case "${1:-}" in
+      on)
+        name=${2:-SpaCast}; [[ $name =~ ^[A-Za-z0-9\ .\'_-]{1,40}$ ]] || die "bad name"
+        command -v bluealsa-aplay >/dev/null || die "Bluetooth audio isn't installed yet: run Update while online"
+        reboot_needed=""
+        if grep -q '^dtoverlay=disable-bt$' "$C" 2>/dev/null; then sed -i '/^dtoverlay=disable-bt$/d' "$C"; reboot_needed=1; fi
+        sed -i '/^bluetooth.service$/d; /^hciuart.service$/d' /etc/spacast-trimmed 2>/dev/null || true
+        systemctl unmask bluetooth hciuart >/dev/null 2>&1 || true
+        systemctl enable --now hciuart bluetooth >/dev/null 2>&1 || true
+        mkdir -p /etc/systemd/system/bluealsa.service.d
+        install -m 0644 "$SPA_APP/system/bluealsa-override.conf" /etc/systemd/system/bluealsa.service.d/spacast.conf
+        systemctl daemon-reload
+        systemctl disable --now bluealsa-aplay >/dev/null 2>&1 || true   # Debian's own; SpaCast's plays to spa_out
+        systemctl enable --now bluealsa spa-bt-aplay spa-bt-agent >/dev/null 2>&1 || true
+        sleep 1
+        bluetoothctl system-alias "$name" >/dev/null 2>&1 || true
+        bluetoothctl power on >/dev/null 2>&1 || true
+        bluetoothctl discoverable off >/dev/null 2>&1; bluetoothctl pairable off >/dev/null 2>&1
+        if [ -n "$reboot_needed" ]; then echo "REBOOT: Bluetooth turns on after a reboot"; else echo "Bluetooth on"; fi ;;
+      off)
+        systemctl disable --now spa-bt-aplay spa-bt-agent bluealsa >/dev/null 2>&1 || true
+        bluetoothctl power off >/dev/null 2>&1 || true
+        echo "Bluetooth off" ;;
+      pair)
+        s=${2:-180}; [[ $s =~ ^[0-9]{1,3}$ ]] || die "bad time"
+        bluetoothctl power on >/dev/null 2>&1
+        bluetoothctl pairable-timeout "$s" >/dev/null 2>&1 || true
+        bluetoothctl discoverable-timeout "$s" >/dev/null 2>&1 || true
+        bluetoothctl pairable on >/dev/null && bluetoothctl discoverable on >/dev/null || die "Bluetooth isn't ready (reboot needed?)"
+        echo "Pairing open for $s s" ;;
+      trust-paired)
+        for mac in $(bluetoothctl devices Paired | awk '{print $2}'); do bluetoothctl trust "$mac" >/dev/null 2>&1; done ;;
+      forget)
+        [[ ${2:-} =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || die "bad address"
+        bluetoothctl remove "$2" >/dev/null && echo "Forgotten" ;;
+      *) die "on, off, pair, forget" ;;
+    esac ;;
   set-time)
     [[ ${1:-} =~ ^[0-9]{10}$ ]] || die "bad time"
     date -s "@$1" >/dev/null && { command -v fake-hwclock >/dev/null && fake-hwclock save force; }

@@ -1,0 +1,12 @@
+[Unit]
+Description=SpaCast Bluetooth pairing helper (no PIN; pairing only while Admin's pairing window is open)
+After=bluetooth.service
+Requires=bluetooth.service
+
+[Service]
+ExecStart=/usr/bin/bt-agent --capability=NoInputNoOutput
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
