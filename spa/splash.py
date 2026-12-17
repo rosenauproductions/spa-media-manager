@@ -63,6 +63,26 @@ def render(w: int = 1280, h: int = 720, message: str = "", steps: list | None = 
     return img
 
 
+def render_edges(w: int = 1280, h: int = 720) -> Image.Image:
+    """TV edge test: a bright frame on the very edge of the picture. Adjust until all of it shows."""
+    img = Image.new("RGB", (w, h), BG)
+    d = ImageDraw.Draw(img)
+    s = h / 720
+    t = max(4, int(6 * s))
+    d.rectangle([0, 0, w - 1, h - 1], outline=idlescreen.TEAL, width=t)
+    L = int(70 * s)
+    for cx, cy, dx, dy in ((0, 0, 1, 1), (w - 1, 0, -1, 1), (0, h - 1, 1, -1), (w - 1, h - 1, -1, -1)):
+        d.line([(cx, cy), (cx + dx * L, cy + dy * L)], fill=idlescreen.WHITE, width=t)
+        d.line([(cx + dx * L * 0.45, cy + dy * t), (cx + dx * t, cy + dy * t), (cx + dx * t, cy + dy * L * 0.45)], fill=idlescreen.WHITE, width=t)
+    for i, (x, y, lab) in enumerate(((w // 2, int(30 * s), "▲ top"), (w // 2, h - int(30 * s), "▼ bottom"),
+                                     (int(60 * s), h // 2, "◀ left"), (w - int(60 * s), h // 2, "right ▶"))):
+        d.text((x, y), lab, font=idlescreen.font(int(22 * s)), fill=idlescreen.WHITE, anchor="mm")
+    d.text((w // 2, h // 2 - int(26 * s)), "TV edges", font=idlescreen.font(int(46 * s), True), fill=idlescreen.WHITE, anchor="mm")
+    d.text((w // 2, h // 2 + int(30 * s)), "Adjust until you can see the whole frame and all four corner arrows",
+           font=idlescreen.font(int(22 * s)), fill=idlescreen.MUTED, anchor="mm")
+    return img
+
+
 def save_tga(dest: Path) -> Path:
     """The firmware boot logo: uncompressed 24-bit TGA, at most 224 colours, up to 1920x1080.
     720p so it fits any TV; on a bigger screen the border is filled with the same background."""

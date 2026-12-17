@@ -38,6 +38,9 @@ DEFAULTS: dict = {
         # How pictures/videos fill the screen: "fit" (whole picture, may letterbox),
         # "fill" (fill the screen, crops edges) or "stretch".
         "fit": "fit",
+        # TV overscan: % of the screen hidden by the TV at each edge. SpaCast keeps the picture,
+        # the logo, the CD overlay and text inside what's left.
+        "overscan": {"left": 0, "right": 0, "top": 0, "bottom": 0},
         # "gpu" (smooth scaling) or "drm" (direct, lightest on a Pi 3; best when the video
         # already matches the screen resolution).
         "renderer": "gpu",
@@ -101,3 +104,30 @@ def save_settings(changes: dict) -> dict:
         new = _merge(current, changes)
         write_json(SETTINGS_FILE, new)
         return new
+
+
+def overscan(settings: dict | None = None) -> dict:
+    """{left, right, top, bottom} as fractions (0..0.15) of the screen the TV cuts off."""
+    o = ((settings or load_settings())["signage"].get("overscan") or {})
+    out = {}
+    for k in ("left", "right", "top", "bottom"):
+        try:
+            out[k] = max(0.0, min(15.0, float(o.get(k, 0)))) / 100
+        except (TypeError, ValueError):
+            out[k] = 0.0
+    return out
+
+
+def safe_area(w: int, h: int, settings: dict | None = None) -> tuple[int, int, int, int]:
+    """(x, y, width, height) of the part of a w×h screen the TV really shows."""
+    o = overscan(settings)
+    x, y = round(w * o["left"]), round(h * o["top"])
+    return x, y, max(1, w - x - round(w * o["right"])), max(1, h - y - round(h * o["bottom"]))
+
+
+def ass_pos(an: int, settings: dict | None = None, pad: int = 12) -> str:
+    """ASS tags putting OSD text in a corner of the visible area (osd-overlay uses 1280x720)."""
+    x, y, w, h = safe_area(1280, 720, settings)
+    px = {1: x + pad, 4: x + pad, 7: x + pad, 3: x + w - pad, 6: x + w - pad, 9: x + w - pad}.get(an, x + w // 2)
+    py = {7: y + pad, 8: y + pad, 9: y + pad, 1: y + h - pad, 2: y + h - pad, 3: y + h - pad}.get(an, y + h // 2)
+    return f"{{\\an{an}\\pos({px},{py})}}"

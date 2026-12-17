@@ -54,6 +54,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Bluetooth to SpaCast (Speakers tab, off by default):** phones play to SpaCast like a Bluetooth speaker. Tap **Pair a phone** to let a new phone pair for 3 minutes; paired phones reconnect any time. **Music only** (default) plays a phone's sound only while it reports music playing (AVRCP), so notification sounds stay silent; calls are never offered. Turning it on the first time needs one reboot (the faster-boot setup had the Bluetooth chip off).
 
+**TV edges (Screen → Screen settings):** if the TV cuts off the edges, tap **Show the edge test on the TV** and move the sliders (all edges together, or each one) until the whole frame shows. Videos, pictures, the logo, the CD overlay and on-screen text all move inside, live, no restart. Better still if the TV has it: "Just Scan" / "Screen Fit" / "Overscan off".
+
 **Videos never make sound.** Music owns the speakers.
 
 **Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Branding**.

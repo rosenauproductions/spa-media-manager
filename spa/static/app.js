@@ -542,6 +542,41 @@ async function votesModal() {
 }
 
 // ---------------- Optimize videos for this Pi ----------------
+// TV edges (overscan): some TVs cut off the edges of the picture. Shrink everything to fit, live.
+function edgesCard(disp) {
+  const o = { left: 0, right: 0, top: 0, bottom: 0, ...(disp.overscan || {}) };
+  const same = o.left === o.right && o.top === o.bottom && o.left === o.top;
+  const link = h("input", { type: "checkbox", checked: same });
+  const sliders = {};
+  const outs = {};
+  let timer = null, testing = false;
+  const send = (extra = {}) => api("/api/signage/settings", { method: "PUT", body: { overscan: o, ...extra } }).catch((e) => toast(e.message, true));
+  const keepTest = () => { if (!testing) return; send({ edge_test: 90 }); };
+  const changed = (k, val) => {
+    const keys = link.checked ? ["left", "right", "top", "bottom"] : [k];
+    keys.forEach((kk) => { o[kk] = val; sliders[kk].value = val; outs[kk].textContent = `${(+val).toFixed(1)}%`; });
+    clearTimeout(timer); timer = setTimeout(() => send(testing ? { edge_test: 90 } : {}), 250);
+  };
+  const row = (k, label) => {
+    sliders[k] = h("input", { type: "range", min: 0, max: 10, step: 0.5, value: o[k], oninput: (e) => changed(k, +e.target.value) });
+    outs[k] = h("span", { class: "small muted", style: "width:44px;text-align:right" }, `${(+o[k]).toFixed(1)}%`);
+    return field(label, h("div", { class: "row" }, h("div", { class: "grow" }, sliders[k]), outs[k]));
+  };
+  const testBtn = btn("Show the edge test on the TV", async () => {
+    testing = !testing;
+    testBtn.textContent = testing ? "Done (back to the videos)" : "Show the edge test on the TV";
+    await send({ edge_test: testing ? 90 : 0 });
+  }, "primary");
+  const iv = setInterval(() => { if (!testBtn.isConnected) { clearInterval(iv); if (testing) send({ edge_test: 0 }); return; } keepTest(); }, 60000);
+  return h("div", { class: "card" }, h("h2", {}, "TV edges (overscan)"),
+    h("p", { class: "small muted" }, "If the TV cuts off the edges of the picture, shrink SpaCast's picture to fit. Videos, the logo, the CD overlay and the on-screen text all move inside. Changes show on the TV straight away."),
+    h("p", { class: "small muted" }, "Tip: many TVs can switch this off themselves: look for “Just Scan”, “Screen Fit”, “Fit to screen” or “Overscan: Off” in the TV's picture size settings. That gives the sharpest picture."),
+    testBtn,
+    h("label", { class: "row", style: "margin-top:10px" }, link, "Same for all edges"),
+    row("top", "Top"), row("bottom", "Bottom"), row("left", "Left"), row("right", "Right"),
+    h("div", { class: "row end" }, btn("Reset to 0", () => { ["left", "right", "top", "bottom"].forEach((k) => { o[k] = 0; sliders[k].value = 0; outs[k].textContent = "0.0%"; }); send(testing ? { edge_test: 90 } : {}); }, "sm")));
+}
+
 async function tvProfileCard(v) {
   if (!isAdmin()) return;
   const t = await api("/api/system/tv-profile").catch(() => null);
@@ -1130,6 +1165,7 @@ VIEWS.screen = async (v) => {
       h("div", { class: "row end" }, btn("Save", async () => {
         await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value, video_sound: vSound.value === "on", video_volume: +vVol.value } }), "Saved"); reload();
       }, "primary"))));
+    if (isAdmin() && disp) v.append(edgesCard(disp));
     optimizeCard(v, disp);
     tvProfileCard(v);
   }

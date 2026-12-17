@@ -26,6 +26,7 @@ MAX_VIDEO_SECONDS = 6 * 3600
 IDLE_IMAGE = config.STATE_DIR / "idle.png"
 SPLASH_IMAGE = Path("/dev/shm/spacast-splash.png") if Path("/dev/shm").is_dir() else config.STATE_DIR / "splash.png"
 BOOT_DONE = Path("/dev/shm/spacast-boot-shown")
+EDGE_TEST = config.STATE_DIR / "edge-test.json"
 OVERLAY_RAW = config.STATE_DIR / "overlay.bgra"
 CORNERS = ("tl", "tr", "bl", "br")
 
@@ -179,6 +180,8 @@ def mpv_args(settings: dict) -> list[str]:
         args.append("--panscan=1.0")
     elif fit == "stretch":
         args.append("--keepaspect=no")
+    o = config.overscan({"signage": s})
+    args += [f"--video-margin-ratio-{k}={v:.4f}" for k, v in o.items() if v]
     args += list(s.get("mpv_extra_args") or [])
     if os.environ.get("SPA_MPV_ARGS"):
         args += os.environ["SPA_MPV_ARGS"].split()
@@ -286,14 +289,16 @@ class Player:
         if sw < 64 or sh < 64:
             return  # no picture size yet; try again soon
         logo = idlescreen.logo_path()
-        sig = json.dumps([branding, sw, sh, str(logo), logo.stat().st_mtime if logo.exists() else 0], sort_keys=True)
+        sig = json.dumps([branding, sw, sh, config.overscan(), str(logo), logo.stat().st_mtime if logo.exists() else 0], sort_keys=True)
         if sig == self.overlay_sig:
             return
-        box = overlay_bitmap(branding, sw, sh, logo, OVERLAY_RAW)
+        ax, ay, aw, ah = config.safe_area(sw, sh)
+        box = overlay_bitmap(branding, aw, ah, logo, OVERLAY_RAW)
         if not box:
             self.clear_overlay()
             return
         x, y, w, h = box
+        x, y = x + ax, y + ay
         try:
             r = self.mpv.command("overlay-add", 0, x, y, str(OVERLAY_RAW), 0, "bgra", w, h, w * 4)
             if r.get("error") not in (None, "success"):
@@ -418,6 +423,42 @@ class Player:
         self.idle_sig = ""
         return True
 
+    # --- TV overscan: keep everything inside what the TV really shows (changes apply live) ---
+    def apply_overscan(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - getattr(self, "overscan_check", 0.0) < 2:
+            return
+        self.overscan_check = now
+        o = config.overscan()
+        if o == getattr(self, "overscan_applied", None):
+            return
+        for k, v in o.items():
+            self.mpv.command("set_property", f"video-margin-ratio-{k}", v)
+        # "Admin: …" messages (show-text) stay inside too
+        self.mpv.command("set_property", "osd-margin-x", int(25 + 720 * max(o["left"], o["right"])))
+        self.mpv.command("set_property", "osd-margin-y", int(22 + 720 * max(o["top"], o["bottom"])))
+        self.overscan_applied = o
+        self.overlay_sig = ""  # put the logo back in the right place
+        self.session_text = ""
+        self.appt_text = ""
+
+    def edge_test_screen(self) -> bool:
+        """While TV edges are being adjusted in the web app, show the edge test picture."""
+        if config.read_json(EDGE_TEST, {}).get("until", 0) < time.time():
+            return False
+        self.clear_overlay()
+        self.idle_sig = "airplay"  # (the now-playing overlay steps aside, as for AirPlay)
+        self.nowplaying.hide()
+        size = self.screen_size() or "1920x1080"
+        w, h = (int(x) for x in size.split("x"))
+        self.show_splash(splash.render_edges(w, h))
+        while not self.stopping and config.read_json(EDGE_TEST, {}).get("until", 0) >= time.time():
+            self.apply_overscan(force=True)
+            self.alive()
+            time.sleep(0.4)
+        self.idle_sig = ""
+        return True
+
     # --- AirPlay screen mirroring: UxPlay sends the phone's screen here over local RTP ---
     def airplay_screen(self) -> bool:
         """While a phone mirrors its screen to SpaCast, show it full screen. Returns True if it did."""
@@ -482,14 +523,14 @@ class Player:
             text = ""
             if p.get("active") and p.get("show_on_tv") and self.idle_sig != "blank":
                 m = max(0, p["left"]) // 60
-                text = f"{{\\an3}}{{\\fs26}}{{\\bord2}}{{\\alpha&H40&}}{m} min" if m >= 1 else "{\\an3}{\\fs26}{\\bord2}{\\alpha&H40&}<1 min"
+                text = config.ass_pos(3) + "{\\fs26}{\\bord2}{\\alpha&H40&}" + (f"{m} min" if m >= 1 else "<1 min")
             if text != getattr(self, "session_text", ""):
                 self.session_text = text
                 self.mpv.command("osd-overlay", 3, "ass-events" if text else "none", text)
             from . import appointments
 
             nxt = appointments.tv_text() if self.idle_sig != "blank" else ""
-            nxt = "{\\an9}{\\fs24}{\\bord2}{\\alpha&H30&}" + nxt.replace("{", "(").replace("}", ")") if nxt else ""
+            nxt = config.ass_pos(9) + "{\\fs24}{\\bord2}{\\alpha&H30&}" + nxt.replace("{", "(").replace("}", ")") if nxt else ""
             if nxt != getattr(self, "appt_text", ""):
                 self.appt_text = nxt
                 self.mpv.command("osd-overlay", 4, "ass-events" if nxt else "none", nxt)
@@ -538,7 +579,7 @@ class Player:
             pass
         if show:
             ok = "{\\c&H66FF66&}" if recent == 0 else "{\\c&H4040FF&}"
-            text = (f"{{\\an7}}{{\\fs22}}{{\\bord2}}{ok}{stats['fps'] or '–'} fps{{\\c&HFFFFFF&}}"
+            text = (config.ass_pos(7) + f"{{\\fs22}}{{\\bord2}}{ok}{stats['fps'] or '–'} fps{{\\c&HFFFFFF&}}"
                     f" / {stats['target_fps'] or '?'}\\N"
                     f"dropped {recent} (2 s) · {drops} total\\N"
                     f"{stats['video']} · {stats['hwdec']}\\N"
@@ -626,8 +667,9 @@ class Player:
                 return "changed"
             from . import airplay_in
 
-            if airplay_in.screen_active():
+            if airplay_in.screen_active() or config.read_json(EDGE_TEST, {}).get("until", 0) >= time.time():
                 return "changed"
+            self.apply_overscan()
             # mpv has nothing loaded (a lost end-file, or the screen dropped out): move on, don't sit
             # on a stale picture forever
             idle_seen = idle_seen + 1 if self.prop("idle-active") is True else 0
@@ -670,7 +712,8 @@ class Player:
             try:
                 self.alive()
                 self.ensure_mpv()
-                if self.update_screen() or self.airplay_screen():
+                self.apply_overscan()
+                if self.update_screen() or self.airplay_screen() or self.edge_test_screen():
                     continue
                 plan = self.plan()
                 sig = self.plan_signature()
@@ -683,7 +726,9 @@ class Player:
                         time.sleep(1)
                         from . import airplay_in
 
-                        if self.plan_signature() != sig or splash.update_status() or airplay_in.screen_active():
+                        self.apply_overscan()
+                        if (self.plan_signature() != sig or splash.update_status() or airplay_in.screen_active()
+                                or config.read_json(EDGE_TEST, {}).get("until", 0) >= time.time()):
                             break
                     continue
                 self.idle_sig = ""

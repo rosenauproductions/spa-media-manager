@@ -361,8 +361,9 @@ class Renderer:
     def position(self) -> tuple[int, int]:
         m = int(self.sh * max(0, min(15, float(self.s["margin"]))) / 100) - self.pad  # the glow may reach the edge
         w = getattr(self, "cur_w", self.w)
-        x = self.sw - w - m if self.right else m
-        y = m if self.s["corner"] in ("tl", "tr") else self.sh - self.h - m
+        ax, ay, aw, ah = config.safe_area(self.sw, self.sh)  # inside what the TV really shows
+        x = ax + aw - w - m if self.right else ax + m
+        y = ay + m if self.s["corner"] in ("tl", "tr") else ay + ah - self.h - m
         return max(0, min(x, self.sw - w)), max(0, min(y, self.sh - self.h))
 
 

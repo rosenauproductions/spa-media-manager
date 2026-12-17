@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -1037,6 +1038,16 @@ def signage_settings(body: dict = Body(...)):
         if body["renderer"] not in ("gpu", "drm"):
             bad("Bad renderer")
         display["renderer"] = body["renderer"]
+    if "overscan" in body:  # no restart: the player applies it within a couple of seconds
+        o = body["overscan"] or {}
+        try:
+            clean = {k: round(max(0.0, min(15.0, float(o.get(k, 0)))), 1) for k in ("left", "right", "top", "bottom")}
+        except (TypeError, ValueError):
+            bad("Bad edge value")
+        config.save_settings({"signage": {"overscan": clean}})
+    if "edge_test" in body:  # seconds to show the edge test picture on the TV (0 = stop)
+        secs = max(0, min(600, int(body["edge_test"] or 0)))
+        config.write_json(config.STATE_DIR / "edge-test.json", {"until": time.time() + secs if secs else 0})
     if "show_stats" in body:  # no restart needed: the player checks it every 2 s
         config.save_settings({"signage": {"show_stats": bool(body["show_stats"])}})
     if "hwdec" in body:
@@ -1059,6 +1070,7 @@ def signage_display():
     return {"resolution": s.get("resolution", "auto"), "fit": s.get("fit", "fit"),
             "hwdec": s.get("hwdec", "v4l2m2m-copy"), "renderer": s.get("renderer", "gpu"),
             "show_stats": bool(s.get("show_stats")), "stats": _player_state().get("stats"),
+            "overscan": s.get("overscan") or {"left": 0, "right": 0, "top": 0, "bottom": 0},
             **sysinfo.screen_modes()}
 
 
