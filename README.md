@@ -50,6 +50,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Auto recovery:** stuck music is skipped and then the music player restarted; a frozen screen player is restarted by systemd; crashed services come back by themselves; old half-finished uploads are cleaned up and low storage is flagged. Everything it did is listed in **Admin → Monitor → Auto-fixes**.
 
+**AirPlay to SpaCast (Speakers tab):** iPhones, iPads and Macs see "SpaCast" in their AirPlay list. **Music only** (default) plays their music on SpaCast's speakers. **Music and screen mirroring** also shows their screen on the TV (UxPlay; the video is handed to SpaCast's screen player, so your videos come back when they stop). SpaCast's own music pauses while they play and carries on afterwards. **Off** hides SpaCast from AirPlay.
+
 **Videos never make sound.** Music owns the speakers.
 
 **Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Branding**.

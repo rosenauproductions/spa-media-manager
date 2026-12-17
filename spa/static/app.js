@@ -359,6 +359,29 @@ function autoplayCard() {
   return card;
 }
 
+// ---------------- AirPlay to SpaCast (receiver) ----------------
+function airplayInCard() {
+  const card = h("div", { class: "card" }, h("h2", {}, "AirPlay to SpaCast"));
+  api("/api/airplay-in").then((a) => {
+    const name = h("input", { type: "text", value: a.name, maxlength: 40 });
+    const opts = [["off", "Off", "SpaCast doesn't show up in the AirPlay list."],
+      ["music", "Music only (recommended)", "iPhones, iPads and Macs can play music on SpaCast's speakers. The TV keeps showing your videos."],
+      ["screen", "Music and screen mirroring", "Also lets a phone or Mac mirror its screen (photos, videos, slides) to the TV. When it stops, your videos come back."]];
+    const radios = opts.map(([v, label, help]) => {
+      const r = h("input", { type: "radio", name: "apin", value: v, checked: a.mode === v });
+      const missing = (v === "music" && !a.shairport) || (v === "screen" && !a.uxplay);
+      return h("label", { class: "row" }, r, h("div", {}, h("b", {}, label), h("div", { class: "small muted" }, help,
+        missing ? h("span", { class: "warn" }, " Installs with the next Update (needs internet).") : "")));
+    });
+    const status = a.active ? h("div", { class: "notice good" }, `Now receiving ${a.screen ? "screen and sound" : "music"} from ${a.client || "a device"}.`) : "";
+    card.append(h("p", { class: "small muted" }, "Lets people send music from their own phone, like to any AirPlay speaker. SpaCast's own music pauses while they play, and carries on when they stop."),
+      status, ...radios, field("Name in the AirPlay list", name),
+      h("div", { class: "row end" }, btn("Save", () => act(() => api("/api/airplay-in", { method: "PUT",
+        body: { mode: (radios.map((l) => l.querySelector("input")).find((r) => r.checked) || {}).value || "music", name: name.value } }), "Saved"), "primary")));
+  }).catch(() => card.remove());
+  return card;
+}
+
 // ---------------- Massage session timer ----------------
 function fmtLeft(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return hh ? `${hh}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}` : `${mm}:${String(ss).padStart(2, "0")}`; }
@@ -1289,6 +1312,7 @@ VIEWS.speakers = async (v) => {
     sonosList, out.last_error ? h("p", { class: "small warn" }, out.last_error) : null,
     h("p", { class: "small muted" }, "Tip: pick a Sonos speaker under AirPlay or under Sonos (direct), not both. AirPlay usually starts faster."),
     isAdmin() ? null : h("p", { class: "small muted" }, "Only admins can change the primary speakers.")));
+  if (isAdmin()) v.append(airplayInCard());
   if (spot) {
     const nameIn = h("input", { type: "text", value: spot.name });
     const fbOn = h("input", { type: "checkbox", checked: spot.fallback.enabled, disabled: !isAdmin() });

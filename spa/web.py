@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from . import airplay, auth, config, drive, library, media_tools, music, sonos, spotify, sysinfo, youtube, zipimport, optimize, artwork, votes, power, autoplay
-from . import session, sleep, recovery, appointments
+from . import session, sleep, recovery, appointments, airplay_in
 from . import player as player_mod
 from .outputs import manager as output_manager
 
@@ -703,6 +703,23 @@ def outputs_put(body: dict = Body(...)):
     output_manager.last_error = ""
     output_manager.poke()
     return new
+
+
+@app.get("/api/airplay-in")
+def airplay_in_get():
+    return airplay_in.public()
+
+
+@app.put("/api/airplay-in")
+def airplay_in_put(body: dict = Body(...)):
+    try:
+        s = airplay_in.save_settings(body)
+    except ValueError as e:
+        bad(str(e))
+    r = sysinfo.admin("airplay-in", s["mode"], s["name"], timeout=60)
+    if not r.get("ok"):
+        bad(r.get("output") or "Couldn't change the AirPlay receiver")
+    return airplay_in.public()
 
 
 @app.get("/api/airplay")

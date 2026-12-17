@@ -1,0 +1,17 @@
+[Unit]
+Description=SpaCast AirPlay receiver with screen mirroring (UxPlay)
+After=sound.target avahi-daemon.service network.target
+Wants=avahi-daemon.service
+Conflicts=shairport-sync.service
+
+[Service]
+User=@USER@
+SupplementaryGroups=audio
+EnvironmentFile=/etc/spa-media-manager.env
+WorkingDirectory=@APP@
+ExecStart=@APP@/.venv/bin/python -m spa.airplay_in
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

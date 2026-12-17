@@ -24,6 +24,23 @@ case "$cmd" in
     # Auto recovery: only these services.
     case "${1:-}" in mpd|spa-spotify|owntone|spa-player) systemctl restart "$1.service"; echo "$1 restarted" ;;
       *) die "not allowed" ;; esac ;;
+  airplay-in)
+    # off | music (shairport-sync) | screen (UxPlay: music + screen mirroring). NAME is optional.
+    mode=${1:-music}; name=${2:-SpaCast}
+    [[ $name =~ ^[A-Za-z0-9\ .\'_-]{1,40}$ ]] || die "bad name"
+    if [ -f /etc/shairport-sync.conf ] && [ -f "$SPA_APP/system/shairport-sync.conf" ]; then
+      sed "s/@NAME@/$name/" "$SPA_APP/system/shairport-sync.conf" > /etc/shairport-sync.conf
+    fi
+    case "$mode" in
+      off)    systemctl disable --now shairport-sync spa-airplay-screen >/dev/null 2>&1; echo "AirPlay to SpaCast: off" ;;
+      music)  systemctl disable --now spa-airplay-screen >/dev/null 2>&1
+              command -v shairport-sync >/dev/null || die "shairport-sync isn't installed yet: run Update while online"
+              systemctl enable shairport-sync >/dev/null 2>&1; systemctl restart shairport-sync; echo "AirPlay to SpaCast: music" ;;
+      screen) systemctl disable --now shairport-sync >/dev/null 2>&1
+              command -v uxplay >/dev/null || die "UxPlay isn't installed yet: run Update while online"
+              systemctl enable spa-airplay-screen >/dev/null 2>&1; systemctl restart spa-airplay-screen; echo "AirPlay to SpaCast: music and screen" ;;
+      *) die "off, music or screen" ;;
+    esac ;;
   set-time)
     [[ ${1:-} =~ ^[0-9]{10}$ ]] || die "bad time"
     date -s "@$1" >/dev/null && { command -v fake-hwclock >/dev/null && fake-hwclock save force; }

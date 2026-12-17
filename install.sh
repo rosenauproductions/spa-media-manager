@@ -138,10 +138,17 @@ if [ "${SPA_AIRPLAY:-1}" = 1 ]; then
       (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y owntone) || echo "OwnTone install failed; AirPlay speakers unavailable for now."
     fi
   fi
-  # Optional: SPA_AIRPLAY_IN=1 also makes SpaCast an AirPlay speaker (receiver). Off by default.
-  if [ "${SPA_AIRPLAY_IN:-0}" = 1 ] && ! dpkg -s shairport-sync >/dev/null 2>&1; then
-    say "Installing shairport-sync (SpaCast as an AirPlay speaker)"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y shairport-sync || echo "shairport-sync install failed."
+  # AirPlay *to* SpaCast: shairport-sync (music) and UxPlay (music + screen mirroring).
+  # Which one runs is chosen in Admin (Speakers → AirPlay to SpaCast); SPA_AIRPLAY_IN=0 skips both.
+  if [ "${SPA_AIRPLAY_IN:-1}" = 1 ]; then
+    ap_missing=""
+    for p in shairport-sync uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-alsa; do
+      dpkg -s "$p" >/dev/null 2>&1 || ap_missing="$ap_missing $p"
+    done
+    if [ -n "$ap_missing" ]; then
+      say "Installing AirPlay receiver (iPhone → SpaCast):$ap_missing"
+      DEBIAN_FRONTEND=noninteractive apt-get install -y $ap_missing || echo "AirPlay receiver install failed; try Update again later."
+    fi
   fi
 fi
 
@@ -216,9 +223,13 @@ fi
 if dpkg -s shairport-sync >/dev/null 2>&1; then
   install -m 0755 -o root -g root "$APP/system/airplay-in.sh" /usr/local/bin/spa-airplay-in
   [ -f /etc/shairport-sync.conf.orig ] || cp /etc/shairport-sync.conf /etc/shairport-sync.conf.orig 2>/dev/null || true
-  sed "s/@NAME@/SpaCast/" "$APP/system/shairport-sync.conf" > /etc/shairport-sync.conf
-  systemctl enable shairport-sync >/dev/null 2>&1; systemctl restart shairport-sync || true
 fi
+# Turn on the AirPlay receiver the way Admin has it (default: music only).
+AP_IN=$(python3 -c "import json;a=json.load(open('$SPA_DATA/settings.json')).get('airplay_in',{});print(a.get('mode','music'),a.get('name','SpaCast'))" 2>/dev/null || echo "music SpaCast")
+render "$APP/system/spa-airplay-screen.service" /etc/systemd/system/spa-airplay-screen.service
+systemctl daemon-reload
+# shellcheck disable=SC2086
+/usr/local/sbin/spa-admin airplay-in ${AP_IN%% *} "${AP_IN#* }" || true
 
 # MPD (music)
 [ -f /etc/mpd.conf.orig ] || cp /etc/mpd.conf /etc/mpd.conf.orig 2>/dev/null || true

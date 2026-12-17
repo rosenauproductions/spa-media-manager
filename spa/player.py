@@ -418,6 +418,41 @@ class Player:
         self.idle_sig = ""
         return True
 
+    # --- AirPlay screen mirroring: UxPlay sends the phone's screen here over local RTP ---
+    def airplay_screen(self) -> bool:
+        """While a phone mirrors its screen to SpaCast, show it full screen. Returns True if it did."""
+        from . import airplay_in
+
+        if not airplay_in.screen_active():
+            return False
+        log.info("AirPlay screen mirroring from %s", airplay_in.state().get("client", "?"))
+        self.clear_overlay()
+        self.idle_sig = "airplay"
+        self.nowplaying.hide()
+        m = self.mpv
+        sdp = airplay_in.write_sdp()
+        m.command("set_property", "demuxer-lavf-o", {"protocol_whitelist": "file,udp,rtp", "fflags": "nobuffer"})
+        m.command("set_property", "untimed", True)
+        m.command("set_property", "cache", "no")
+        m.command("set_property", "loop-file", "no")
+        m.command("set_property", "aid", "no")  # UxPlay plays the sound itself
+        write_state(state="airplay", label="AirPlay from " + (airplay_in.state().get("client") or "a phone"), asset=None)
+        m.command("loadfile", str(sdp), "replace")
+        try:
+            while not self.stopping and airplay_in.screen_active():
+                time.sleep(1)
+                if self.prop("idle-active") is True:  # the stream began late or restarted: open it again
+                    m.command("loadfile", str(sdp), "replace")
+                self.alive()
+        finally:
+            m.command("stop")
+            m.command("set_property", "demuxer-lavf-o", {})
+            m.command("set_property", "untimed", False)
+            m.command("set_property", "cache", "auto")
+            self.idle_sig = ""
+            log.info("AirPlay screen mirroring ended")
+        return True
+
     # --- auto recovery: tell systemd we're alive (WatchdogSec restarts a frozen player) ---
     def alive(self) -> None:
         now = time.monotonic()
@@ -589,6 +624,10 @@ class Player:
             self.session_osd()
             if splash.update_status():
                 return "changed"
+            from . import airplay_in
+
+            if airplay_in.screen_active():
+                return "changed"
             # mpv has nothing loaded (a lost end-file, or the screen dropped out): move on, don't sit
             # on a stale picture forever
             idle_seen = idle_seen + 1 if self.prop("idle-active") is True else 0
@@ -631,7 +670,7 @@ class Player:
             try:
                 self.alive()
                 self.ensure_mpv()
-                if self.update_screen():
+                if self.update_screen() or self.airplay_screen():
                     continue
                 plan = self.plan()
                 sig = self.plan_signature()
@@ -642,7 +681,9 @@ class Player:
                         self.alive()
                         self.session_osd()
                         time.sleep(1)
-                        if self.plan_signature() != sig or splash.update_status():
+                        from . import airplay_in
+
+                        if self.plan_signature() != sig or splash.update_status() or airplay_in.screen_active():
                             break
                     continue
                 self.idle_sig = ""
