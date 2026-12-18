@@ -505,9 +505,10 @@ function sessionCard() {
     lastKey = key; body.innerHTML = "";
     if (d.next) body.append(h("div", { class: "notice good row" }, h("span", { class: "grow" }, (d.next.in_progress ? "Now: " : "Next: ") + d.next.label + ` (${d.next.minutes} min)`),
       btn(`Start ${d.next.in_progress ? "" : d.next.minutes + " min"}`.trim() || "Start", () => post({ action: "start", minutes: d.next.minutes }, "Session started"), "primary sm")));
-    body.append(h("p", { class: "small muted" }, "Plays music for the whole massage: eases in, gets softer near the end, then fades out and stops."),
+    body.append(h("p", { class: "small" }, h("b", {}, "Not running."), " Tap a length to start one."),
+      h("p", { class: "small muted" }, "Plays music for the whole massage: eases in, gets softer near the end, then fades out and stops. It only runs when you start it (or, if you add a booking calendar, when an appointment begins)."),
       h("div", { class: "row", style: "flex-wrap:wrap" }, ...[30, 45, 60, 75, 90, 120].map((m) =>
-        btn(`${m} min`, () => post({ action: "start", minutes: m }, `${m} minute session started`), m === 60 ? "primary" : ""))),
+        btn(`${m} min`, () => post({ action: "start", minutes: m }, `${m} minute session started`)))),
       h("details", {}, h("summary", { class: "small muted" }, "Fades and the TV"), sessionSettings(d.settings)));
   }
   async function load() { data = await api("/api/session").catch(() => null); shownAt = Date.now(); if (!data) return card.remove(); draw(); }
