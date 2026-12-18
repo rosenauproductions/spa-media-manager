@@ -342,6 +342,13 @@ class Player:
         except Exception:
             pass
         self.paused_for_video = paused
+        if paused["mpd"] or paused["spotify"]:
+            from . import alwaysplay
+
+            try:  # tells Always play the music is paused on purpose
+                alwaysplay.VIDEO_SOUND_FLAG.touch()
+            except OSError:
+                pass
 
     def resume_music(self) -> None:
         if not self.paused_for_video:
@@ -350,6 +357,9 @@ class Player:
         from . import music, spotify
 
         p, self.paused_for_video = self.paused_for_video, None
+        from . import alwaysplay
+
+        alwaysplay.VIDEO_SOUND_FLAG.unlink(missing_ok=True)
         try:
             if p.get("mpd") and music.status().get("state") == "pause":
                 music.control("play")

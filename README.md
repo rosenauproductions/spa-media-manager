@@ -46,6 +46,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Open hours (Admin → Hours & bookings):** outside them the music fades out, the TV goes black and (with HDMI-CEC turned on in the TV) the TV goes to standby; at opening time it all comes back. **Sleep now / Wake up now** overrides until the next change.
 
+**Always play (Music tab):** music all day, looping forever (random order if you like). Every 15 s SpaCast checks it is really playing (song time moving, repeat on, a speaker on, volume above 0) and fixes it if not; the card shows a green tick, when it last checked and the last fix. It stays quiet on purpose during closed hours, Spotify, AirPlay/Bluetooth from a phone and videos with sound, and after you press pause it starts again after 10 min (or your choice, or never).
+
 **How songs change (Music tab):** crossfade between songs (0–12 s) and soft pause/play.
 
 **Auto recovery:** stuck music is skipped and then the music player restarted; a frozen screen player is restarted by systemd; crashed services come back by themselves; old half-finished uploads are cleaned up and low storage is flagged. Everything it did is listed in **Admin → Monitor → Auto-fixes**.

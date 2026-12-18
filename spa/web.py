@@ -43,6 +43,9 @@ async def lifespan(_app):
         recovery.watchdog.start()
         appointments.start_thread()
         bluetooth_in.watcher.start()
+        from . import alwaysplay
+
+        alwaysplay.checker.start()
     yield
 
 
@@ -120,6 +123,16 @@ def music_status():
 
 @app.post("/api/music/control")
 def music_control(action: str = Body(..., embed=True)):
+    from . import alwaysplay
+
+    if action == "toggle":
+        try:
+            was_playing = music.status()["state"] == "play"
+        except music.MusicError:
+            was_playing = False
+        alwaysplay.user_paused(was_playing)
+    elif action in ("pause", "stop", "play"):
+        alwaysplay.user_paused(action != "play")
     if action in ("play", "pause", "toggle") and (config.load_settings().get("playback") or {}).get("fade", True):
         music.smooth_control(action)
     else:
@@ -285,6 +298,36 @@ def music_autoplay_put(body: dict = Body(...)):
         return autoplay.save(body)
     except ValueError as e:
         bad(str(e))
+
+
+@app.get("/api/music/always-play")
+def always_play_get():
+    from . import alwaysplay
+
+    return {**alwaysplay.status(), "playlists": [p["name"] for p in music.playlists()] if _mpd_ok() else []}
+
+
+@app.put("/api/music/always-play")
+def always_play_put(body: dict = Body(...)):
+    """Save; when it's (re)turned on, check straight away that music really plays and say so."""
+    from . import alwaysplay
+
+    try:
+        s = alwaysplay.save(body)
+    except ValueError as e:
+        bad(str(e))
+    if s["enabled"] and body.get("enabled"):
+        alwaysplay.user_paused(False)  # turning it on means: play now
+    alwaysplay.checker.check()
+    return always_play_get()
+
+
+@app.post("/api/music/always-play/check")
+def always_play_check():
+    from . import alwaysplay
+
+    alwaysplay.checker.check()
+    return always_play_get()
 
 
 def _mpd_ok() -> bool:

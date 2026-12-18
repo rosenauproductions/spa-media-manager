@@ -298,6 +298,7 @@ VIEWS.music = (v) => {
       h("div", { class: "row small", style: "margin-top:8px" }, modeNote, noteEl)),
     sessionCard(),
     rate.card,
+    alwaysPlayCard(),
     autoplayCard(),
     playbackCard(),
     h("div", { class: "card" },
@@ -344,6 +345,55 @@ VIEWS.music = (v) => {
 };
 
 // ---------------- Play music when SpaCast starts ----------------
+// Always play: music all day, looping forever, with a check that it really is playing.
+function alwaysPlayCard() {
+  const on = h("input", { type: "checkbox" });
+  const src = h("select", { "aria-label": "Music to play" });
+  const rnd = h("input", { type: "checkbox" });
+  const pause = h("select", {}, [[5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "Never (stay paused until I press play)"]]
+    .map(([m, l]) => h("option", { value: m }, l)));
+  const light = h("span", { style: "font-size:20px" }), msg = h("b", {}), detail = h("div", { class: "small muted" });
+  const statusRow = h("div", { class: "row", style: "align-items:flex-start;margin:6px 0 10px" }, light, h("div", { class: "grow" }, msg, detail));
+  const opts = h("div", {});
+  const card = h("div", { class: "card" }, h("h2", {}, "Always play"),
+    h("label", { class: "row", style: "margin:4px 0 8px" }, on, h("b", {}, "Keep music playing all the time, looping forever")),
+    statusRow, opts);
+  function ago(t) { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; }
+  function show(a) {
+    on.checked = a.enabled; rnd.checked = a.random; pause.value = String(a.pause_minutes);
+    if (!src.options.length) {
+      [["queue", "Carry on with the list"], ["library", "Whole library"], ...a.playlists.map((n) => ["playlist:" + n, "Playlist: " + n])]
+        .forEach(([v, l]) => src.append(h("option", { value: v }, l)));
+    }
+    src.value = a.source; if (!src.value) src.value = "queue";
+    opts.style.display = a.enabled ? "" : "none";
+    statusRow.style.display = a.enabled ? "" : "none";
+    const icon = a.ok === true ? "✅" : a.ok === false ? "⚠️" : a.state === "resting" ? "⏸" : "";
+    light.textContent = a.state === "resting" ? "⏸" : icon;
+    msg.textContent = a.message || "Checking…";
+    const bits = [];
+    if (a.song) bits.push("Now: " + a.song);
+    (a.warnings || []).forEach((w) => bits.push("⚠ " + w));
+    if (a.checked_at) bits.push("Checked " + ago(a.checked_at) + " (every 15 s)");
+    if (a.last_fix) bits.push(`Last fix: ${a.last_fix}${a.last_fix_at ? " (" + new Date(a.last_fix_at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) + ")" : ""}`);
+    detail.innerHTML = ""; bits.forEach((b) => detail.append(h("div", {}, b)));
+  }
+  const put = (body, msgOk) => act(() => api("/api/music/always-play", { method: "PUT", body }), msgOk).then(show);
+  on.onchange = () => { msg.textContent = on.checked ? "Starting and checking…" : ""; put({ enabled: on.checked }, on.checked ? "Always play is on" : "Always play is off"); };
+  src.onchange = () => put({ source: src.value }, "Saved");
+  rnd.onchange = () => put({ random: rnd.checked }, "Saved");
+  pause.onchange = () => put({ pause_minutes: +pause.value }, "Saved");
+  opts.append(field("What to play", src),
+    h("label", { class: "row", style: "margin:6px 0" }, rnd, h("span", {}, "Random order")),
+    field("After you press pause or stop, play again after", pause),
+    h("p", { class: "small muted" }, "Every 15 seconds SpaCast checks the music is really playing (song time moving, repeat on, a speaker on, volume above 0) and fixes it if not. It stays quiet on purpose during closed hours, Spotify, AirPlay or Bluetooth from a phone, and videos with their own sound. Fixes are also listed in Admin → Monitor."),
+    h("div", { class: "row end" }, btn("Check now", () => act(() => api("/api/music/always-play/check", { body: {} })).then(show), "sm")));
+  api("/api/music/always-play").then(show).catch(() => card.remove());
+  const timer = setInterval(() => { if (!document.body.contains(card)) return clearInterval(timer);
+    if (on.checked) api("/api/music/always-play").then(show).catch(() => {}); }, 15000);
+  return card;
+}
+
 function autoplayCard() {
   const sel = h("select", { "aria-label": "Music at power-on" });
   const card = h("div", { class: "card" }, h("h2", {}, "When SpaCast turns on"),
