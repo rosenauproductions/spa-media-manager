@@ -334,7 +334,7 @@ VIEWS.music = (v) => {
     playBtn.textContent = s.state === "play" ? "⏸" : "▶";
     rnd.set(s.random); rep.set(s.repeat);
     modeNote.textContent = [s.random ? "⤮ Random order" : "", s.repeat ? "↻ Repeat" : ""].filter(Boolean).join(" · ");
-    const outs = s.outputs.filter((o) => o.enabled).map((o) => o.name);
+    const outs = s.outputs.filter((o) => o.enabled).map((o) => o.label || o.name);
     noteEl.textContent = outs.length ? "Playing on: " + outs.join(", ") : "";
     const key = s.song ? s.song.file + s.song.pos : "";
     if (key !== lastSong) { lastSong = key; loadQueue(); setTimeout(rate.load, 2500); }

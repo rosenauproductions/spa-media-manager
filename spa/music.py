@@ -89,10 +89,25 @@ def status() -> dict:
         "updating": "updating_db" in st,
         "crossfade": int(st.get("xfade", 0) or 0),
         "outputs": [
-            {"id": int(o["outputid"]), "name": o["outputname"], "enabled": o["outputenabled"] == "1"}
+            {"id": int(o["outputid"]), "name": o["outputname"], "label": output_label(o["outputname"]),
+             "enabled": o["outputenabled"] == "1"}
             for o in outs
         ],
     }
+
+
+def output_label(name: str) -> str:
+    """What people see: the built-in output is named after the sound card it really uses
+    (the MPD output keeps its old internal name, "Speakers (3.5 mm)", whatever the card)."""
+    if name == JACK_OUTPUT:
+        from . import sysinfo
+
+        card = sysinfo.current_audio_card()
+        for c in sysinfo.audio_cards():
+            if c["id"] == card:
+                return c["label"]
+        return "Built-in output"
+    return {"Sonos stream": "Sonos", "AirPlay stream": "AirPlay speakers"}.get(name, name)
 
 
 def control(action: str) -> None:

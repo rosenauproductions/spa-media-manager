@@ -30,3 +30,12 @@ def test_edge_test_api(monkeypatch):
     web.signage_settings({"overscan": {"left": 3, "right": 3, "top": 2, "bottom": 2}, "edge_test": 60})
     assert config.load_settings()["signage"]["overscan"]["left"] == 3
     assert config.read_json(config.STATE_DIR / "edge-test.json", {})["until"] > 0
+
+
+def test_music_output_named_after_real_card(monkeypatch):
+    from spa import music, sysinfo
+    monkeypatch.setattr(sysinfo, "current_audio_card", lambda: "vc4hdmi")
+    monkeypatch.setattr(sysinfo, "audio_cards", lambda: [{"id": "Headphones", "label": "3.5 mm headphone jack"},
+                                                         {"id": "vc4hdmi", "label": "HDMI (TV speakers)"}])
+    assert music.output_label(music.JACK_OUTPUT) == "HDMI (TV speakers)"
+    assert music.output_label("Sonos stream") == "Sonos"
