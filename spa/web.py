@@ -1164,7 +1164,7 @@ def nowplaying_put(body: dict = Body(...)):
     from . import nowplaying
 
     out = {}
-    for key in ("enabled", "show_title", "show_artist", "show_album", "show_time"):
+    for key in ("enabled", "show_title", "show_artist", "show_album", "show_time", "scroll"):
         if key in body:
             out[key] = bool(body[key])
     if "corner" in body:

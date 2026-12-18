@@ -62,6 +62,8 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Nothing to play?** The TV shows the SpaCast logo with the web address and a QR code to scan. When the setup Wi-Fi is on, it shows step-by-step instructions to join it, with a QR code for the Wi-Fi itself. Upload your own logo in **Screen → Branding**.
 
+**Long song titles** scroll sideways on the TV (and on the Music tab) instead of being cut off; Screen → Now playing → "Scroll long titles".
+
 **Logo on screen:** in **Screen → Branding** you can show your logo in a corner on top of every video and picture. Pick the corner, size, opacity and distance from the edge, with a live preview.
 
 **Brand intro (Screen → Branding):** pick a video and SpaCast plays it with its own animation on top: the screen dims, a big CD case (with the intro cover) slides in from the left, the CD comes out, spins up to full speed and goes back in, while "You are listening to / SpaCast / Video and Music System / spacast.ashurose.com" fades in beside it. The case then slides away, the video plays to its end, and the screen goes back to normal (the now-playing CD comes back for the song that's on). Plays at power-on, every N minutes if you like, or with **Play on the TV now**. The words, the cover picture and the case size can be changed.

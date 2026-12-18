@@ -33,6 +33,7 @@ DEFAULTS = {
     "show_artist": True,
     "show_album": False,
     "show_time": True,
+    "scroll": True,          # long titles scroll sideways instead of being cut off with "…"
     "opacity": 95,
     "backdrop": 50,          # soft dark glow behind it for contrast, % (0 = off)
     "fps": 12,
@@ -265,19 +266,39 @@ class Renderer:
         pad = int(h * 0.1)
         maxw = int(self.sw * 0.34)
         probe = ImageDraw.Draw(Image.new("L", (1, 1)))
-        fitted = [(self._fit(probe, t, f, maxw), f, c) for t, f, c in lines]
+        scroll = bool(self.s.get("scroll", True))
+        self.scrollers = []
+        fitted = []
+        for t, f, c in lines:
+            if scroll and probe.textlength(t, font=f) > maxw:
+                fitted.append(("", f, c, t))  # drawn per frame, scrolling
+            else:
+                fitted.append((self._fit(probe, t, f, maxw), f, c, None))
         self.time_font = _font(FONT, int(h * 0.1))
-        widths = [probe.textlength(t, font=f) for t, f, _ in fitted] + ([probe.textlength("00:00 / 00:00", font=self.time_font)] if show_time else [])
+        widths = [maxw if long else probe.textlength(t, font=f) for t, f, _, long in fitted] + ([probe.textlength("00:00 / 00:00", font=self.time_font)] if show_time else [])
         w = int(max(widths)) + pad * 2
-        heights = [f.size * 1.25 for _, f, _ in fitted] + ([self.time_font.size * 1.6] if show_time else [])
+        heights = [f.size * 1.25 for _, f, _, _ in fitted] + ([self.time_font.size * 1.6] if show_time else [])
         th = int(sum(heights)) + pad * 2
         img = Image.new("RGBA", (w, th), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         d.rounded_rectangle((0, 0, w - 1, th - 1), int(h * 0.08), fill=(8, 14, 16, 120 if float(self.s.get("backdrop", 0)) > 0 else 175))
         y = pad
-        for t, f, c in fitted:
-            d.text((pad, y), t, font=f, fill=c)
+        for t, f, c, long in fitted:
+            if long:
+                tw = int(probe.textlength(long, font=f)) + 2
+                strip = Image.new("RGBA", (tw, int(f.size * 1.3)), (0, 0, 0, 0))
+                ImageDraw.Draw(strip).text((0, 0), long, font=f, fill=c)
+                self.scrollers.append({"strip": strip, "x": pad, "y": y, "w": maxw, "over": tw - maxw})
+            else:
+                d.text((pad, y), t, font=f, fill=c)
             y += int(f.size * 1.25)
+        if self.scrollers:  # soft edges where the text runs on past the box
+            fw = max(4, int(h * 0.12))
+            ramp = Image.linear_gradient("L").rotate(90).resize((fw, 1))  # 255 -> 0, left to right
+            self.fade_l = Image.new("L", (maxw, 1), 255)
+            self.fade_l.paste(ramp.transpose(Image.FLIP_LEFT_RIGHT), (0, 0))
+            self.fade_r = Image.new("L", (maxw, 1), 255)
+            self.fade_r.paste(ramp, (maxw - fw, 0))
         self.time_xy = (pad, y + int(self.time_font.size * 0.3)) if show_time else None
         self.bar = (pad, y + int(self.time_font.size * 0.05), w - pad) if show_time else None
         return img
@@ -289,7 +310,7 @@ class Renderer:
         spin = float(s["spin_seconds"])
         hold = float(s["hold_seconds"])
         rpm = float(s["rpm"])
-        st = {"alpha": 1.0, "out": 0.0, "angle": 0.0, "done": False}
+        st = {"alpha": 1.0, "out": 0.0, "angle": 0.0, "done": False, "t": t}
         st["angle"] = (t * rpm / 60.0) * 360 if t > SLIDE else 0.0
         t_eject_end = SLIDE + EJECT
         if spin <= 0:  # spin for the whole song: the CD goes back only when the song ends
@@ -318,6 +339,36 @@ class Renderer:
             st["angle"] = (insert_end * rpm / 60.0) * 360  # stops turning once it's back in
         return st
 
+    # -- scrolling long text: wait, glide to the end, wait, glide back; three times, then rest --
+    SCROLL_START, SCROLL_WAIT, SCROLL_BACK, SCROLL_TIMES = SLIDE + EJECT, 2.5, 0.8, 3
+
+    def _scroll_cycle(self, over: int) -> float:
+        return self.SCROLL_WAIT * 2 + over / self._scroll_speed() + self.SCROLL_BACK
+
+    def _scroll_speed(self) -> float:
+        return max(20.0, self.case_h * 0.35)  # pixels a second
+
+    def scroll_offset(self, t: float, over: int) -> int:
+        a = t - self.SCROLL_START
+        cycle = self._scroll_cycle(over)
+        if a <= 0 or a >= cycle * self.SCROLL_TIMES:
+            return 0
+        a %= cycle
+        run = over / self._scroll_speed()
+        if a < self.SCROLL_WAIT:
+            return 0
+        a -= self.SCROLL_WAIT
+        if a < run:
+            return int(over * a / run)
+        a -= run
+        if a < self.SCROLL_WAIT:
+            return over
+        return int(over * (1 - _ease(min(1.0, (a - self.SCROLL_WAIT) / self.SCROLL_BACK))))
+
+    def scrolling(self, t: float) -> bool:
+        a = t - self.SCROLL_START
+        return any(0 < a < self._scroll_cycle(sc["over"]) * self.SCROLL_TIMES for sc in getattr(self, "scrollers", []))
+
     def frame(self, st: dict, elapsed: float | None, duration: float | None) -> Image.Image:
         out_px = int(self.out_max * st["out"])
         # The text sits next to the disc: when the disc is (partly) back in the case, the text and
@@ -343,6 +394,16 @@ class Renderer:
         if self.text_img is not None:
             ty = (self.h - self.text_img.height) // 2
             img.alpha_composite(self.text_img, (text_x, ty))
+            for sc in self.scrollers:
+                off = self.scroll_offset(st.get("t", 0.0), sc["over"])
+                win = sc["strip"].crop((off, 0, off + sc["w"], sc["strip"].height))
+                a = win.getchannel("A")
+                if off > 0:
+                    a = ImageChops.multiply(a, self.fade_l.resize(win.size))
+                if off < sc["over"]:
+                    a = ImageChops.multiply(a, self.fade_r.resize(win.size))
+                win.putalpha(a)
+                img.alpha_composite(win, (text_x + sc["x"], ty + sc["y"]))
             if self.time_xy and elapsed is not None:
                 d = ImageDraw.Draw(img)
                 txt = fmt(elapsed) + (f" / {fmt(duration)}" if duration else "")
@@ -551,7 +612,7 @@ class Overlay:
         self.last_add = ("overlay-add", OVERLAY_ID, x, y, str(f), 0, "bgra", img.width, img.height, img.width * 4)
         res = self._mpv(*self.last_add)
         self.shown = res.get("error") in (None, "success")
-        moving = st["alpha"] < 1 or 0 < st["out"] < 1 or (st["out"] >= 1)
+        moving = st["alpha"] < 1 or 0 < st["out"] < 1 or (st["out"] >= 1) or r.scrolling(t)
         return 1 / max(2, min(30, float(s["fps"]))) if moving else 0.5
 
     def run(self):

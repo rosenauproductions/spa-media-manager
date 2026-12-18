@@ -39,3 +39,18 @@ def test_music_output_named_after_real_card(monkeypatch):
                                                          {"id": "vc4hdmi", "label": "HDMI (TV speakers)"}])
     assert music.output_label(music.JACK_OUTPUT) == "HDMI (TV speakers)"
     assert music.output_label("Sonos stream") == "Sonos"
+
+
+def test_long_title_scrolls():
+    config.ensure_dirs()
+    s = nowplaying.settings()
+    song = dict(nowplaying.DEMO, title="A very long song title that never fits in the box at all, really " * 2)
+    r = nowplaying.Renderer(song, s, 1280, 720)
+    over = r.scrollers[0]["over"]
+    assert over > 0 and r.scroll_offset(0, over) == 0
+    offs = [r.scroll_offset(t, over) for t in (r.SCROLL_START + 3, r.SCROLL_START + 6)]
+    assert 0 < offs[0] < offs[1] <= over
+    assert r.scrolling(r.SCROLL_START + 3) and not r.scrolling(r.SCROLL_START + 999)
+    r.frame(r.state(r.SCROLL_START + 3, None), 1, 2)
+    s["scroll"] = False
+    assert not nowplaying.Renderer(song, s, 1280, 720).scrollers

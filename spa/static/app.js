@@ -31,6 +31,23 @@ function toast(msg, err = false) {
   clearTimeout(t._t); t._t = setTimeout(() => (t.className = ""), 3500);
 }
 
+// Long text scrolls sideways (pause, glide to the end, pause, back) instead of being cut off.
+function setMarquee(el, text) {
+  if (el.dataset.text === text) return;
+  el.dataset.text = text;
+  el.classList.remove("marquee");
+  el.innerHTML = "";
+  const inner = h("span", {}, text);
+  el.append(inner);
+  requestAnimationFrame(() => {
+    const over = inner.scrollWidth - el.clientWidth;
+    if (over > 4) {
+      el.classList.add("marquee");
+      el.style.setProperty("--over", `-${over + 8}px`);
+      el.style.setProperty("--dur", `${Math.max(6, 4 + over / 30)}s`);
+    }
+  });
+}
 async function api(path, opts = {}) {
   const o = { method: opts.method || (opts.body !== undefined ? "POST" : "GET"), headers: { "X-Spa": "1" } };
   if (opts.body instanceof FormData) o.body = opts.body;
@@ -326,7 +343,7 @@ VIEWS.music = (v) => {
   let lastSong = null;
   VIEWS.music.update = () => {
     const s = state.status; if (!s) { title.textContent = "Music player is starting…"; return; }
-    title.textContent = s.song ? s.song.title : "Nothing playing";
+    setMarquee(title, s.song ? s.song.title : "Nothing playing");
     sub.textContent = s.song ? (s.song.stream ? (s.song.name || "Web stream") : [s.song.artist, s.song.album].filter(Boolean).join(" · ")) : "Pick something from the Library or Radio";
     time.textContent = s.duration ? `${fmtTime(s.elapsed)} / ${fmtTime(s.duration)}` : s.elapsed ? fmtTime(s.elapsed) : "";
     if (!dragging) seek.value = s.duration ? (s.elapsed / s.duration) * 100 : 0;
@@ -1249,7 +1266,7 @@ VIEWS.screen = async (v) => {
     const back = num("backdrop", 0, 100, 5, (v) => (v ? `${v}%` : "off"), "Darken behind it (contrast for bright videos)");
     const marg = num("margin", 0, 15, 0.5, (v) => `${v}%`, "Distance from the edge");
     const fps = num("fps", 4, 30, 1, (v) => `${v} frames a second`, "Smoothness (lower is lighter on the Pi; 12 is a good balance)");
-    const title = chk("show_title", "Song title"), artist = chk("show_artist", "Artist"), album = chk("show_album", "Album"), time = chk("show_time", "Time and progress bar");
+    const title = chk("show_title", "Song title"), artist = chk("show_artist", "Artist"), album = chk("show_album", "Album"), time = chk("show_time", "Time and progress bar"), scroll = chk("scroll", "Scroll long titles");
     const cornerBtns = h("div", { class: "bp-corners" });
     const labels = { tl: "↖ Top left", tr: "↗ Top right", bl: "↙ Bottom left", br: "↘ Bottom right" };
     const drawCorners = () => { cornerBtns.innerHTML = "";
@@ -1265,7 +1282,7 @@ VIEWS.screen = async (v) => {
       saving = setTimeout(async () => {
         await api("/api/signage/nowplaying", { method: "PUT", body: { enabled: on.el.checked, corner, size: size.get(), cd_out: out.get(), spin_seconds: spin.get(), rpm: rpm.get(),
           hold_seconds: hold.get(), opacity: opac.get(), backdrop: back.get(), margin: marg.get(), fps: fps.get(), show_title: title.el.checked, show_artist: artist.el.checked,
-          show_album: album.el.checked, show_time: time.el.checked } }).catch((e) => toast(e.message, true));
+          show_album: album.el.checked, show_time: time.el.checked, scroll: scroll.el.checked } }).catch((e) => toast(e.message, true));
         refresh();
       }, 250);
     }
@@ -1276,7 +1293,7 @@ VIEWS.screen = async (v) => {
       h("div", { class: "row", style: "margin:10px 0" }, btn("▶ Show it on the TV now", () => act(() => api("/api/signage/nowplaying/show", { body: {} }), "Playing the animation on the TV"), "primary"),
         h("span", { class: "small muted" }, "Uses the song playing now, or a demo.")),
       field("Corner", cornerBtns), size.row, out.row, spin.row, rpm.row, hold.row,
-      h("h3", {}, "Song info"), h("div", { class: "row", style: "flex-wrap:wrap;gap:14px" }, title.row, artist.row, album.row, time.row),
+      h("h3", {}, "Song info"), h("div", { class: "row", style: "flex-wrap:wrap;gap:14px" }, title.row, artist.row, album.row, time.row, scroll.row),
       h("h3", {}, "Look"), back.row, opac.row, marg.row, fps.row,
       h("p", { class: "small muted" }, "Album covers come from a cover.jpg / folder.jpg in the album's folder, the picture inside the song file, or Spotify. Web radio shows your logo.")));
   }
