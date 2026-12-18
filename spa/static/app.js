@@ -191,14 +191,17 @@ const TABS = [
   { id: "radio", icon: "📻", label: "Radio" },
   { id: "screen", icon: "▣", label: "Screen" },
   { id: "speakers", icon: "🔊", label: "Speakers" },
+  { id: "jukebox", icon: "◎", label: "Jukebox", jukebox: true },
   { id: "admin", icon: "⚙", label: "Admin", admin: true },
 ];
+const jukeboxOn = () => !!(state.me && state.me.jukebox && state.me.jukebox.enabled);
 const isAdmin = () => state.me && state.me.user && state.me.user.role === "admin";
 
 function renderNav() {
   const nav = $("#tabs"); nav.innerHTML = "";
   for (const t of TABS) {
     if (t.admin && !isAdmin()) continue;
+    if (t.jukebox && !jukeboxOn()) continue;
     nav.append(h("button", { class: state.tab === t.id ? "on" : "", onclick: () => go(t.id) },
       h("span", { class: "ic" }, t.icon), h("span", {}, t.label)));
   }
@@ -965,6 +968,14 @@ VIEWS.playlists = async (v, open) => {
       await act(() => api("/api/music/playlists", { body: { name: n } }), "Created"); VIEWS.playlists(v); }, "sm primary")), list));
 };
 
+VIEWS.jukebox = (v) => {
+  const j = (state.me && state.me.jukebox) || {};
+  v.append(h("div", { class: "card" }, h("h2", {}, "Jukebox"),
+    h("p", {}, "Guests pick songs from their phones with jukebox codes like B7, vote on what plays next, and the TV app plays the music from Jellyfin."),
+    j.url ? h("div", { class: "row" }, h("a", { class: "btn primary", href: j.url, target: "_blank", rel: "noopener" }, "Open the jukebox"))
+      : h("p", { class: "small muted" }, "Add the jukebox's address in Admin → General.")));
+};
+
 VIEWS.radio = async (v) => {
   const streams = await api("/api/streams").catch(() => []);
   const name = h("input", { type: "text", placeholder: "Name (e.g. Spa Radio)" });
@@ -1613,6 +1624,7 @@ VIEWS.admin = async (v) => {
           await act(() => api("/api/system/update", { body: {} }));
           updateProgress(t0);
         }, "primary")), updOut),
+      jukeboxCard(),
       h("div", { class: "card" }, h("h2", {}, "Music output"),
         field("Built-in music output", card),
         h("p", { class: "small muted" }, "3.5 mm jack, HDMI (the TV's speakers) or a USB sound card. Videos stay silent either way."),
@@ -1779,6 +1791,20 @@ function installCard() {
 // ---------- boot ----------
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.installPrompt = e; });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+function jukeboxCard() {
+  const j = (state.me && state.me.jukebox) || {};
+  const on = h("input", { type: "checkbox", checked: !!j.enabled });
+  const url = h("input", { value: j.url || "", placeholder: "http://192.168.68.127:8097" });
+  return h("div", { class: "card" }, h("h2", {}, "Jukebox"),
+    h("label", { class: "row" }, on, "Show the Jukebox tab"),
+    field("Jukebox address", url),
+    h("p", { class: "small muted" }, "The jukebox is a separate app for your Jellyfin music with a Fire TV screen. Off by default."),
+    h("div", { class: "row end" }, btn("Save", () => act(async () => {
+      state.me.jukebox = await api("/api/system/jukebox", { method: "PUT", body: { enabled: on.checked, url: url.value } });
+      renderNav();
+    }, "Saved"), "primary")));
+}
 
 (async function boot() {
   try { state.me = await api("/api/me"); } catch (_) { return; }
