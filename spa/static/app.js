@@ -1114,6 +1114,9 @@ VIEWS.screen = async (v) => {
     const vVol = h("input", { type: "range", min: 0, max: 100, value: d.video_volume ?? 80 });
     const vVolOut = h("span", { class: "small muted" }, `${vVol.value}%`);
     vVol.oninput = () => (vVolOut.textContent = `${vVol.value}%`);
+    const fadeOn = h("input", { type: "checkbox", checked: d.fade !== false });
+    const fadeLen = h("select", {}, [0.5, 1, 1.5, 2, 3].map((x) => h("option", { value: x }, `${x} s`)));
+    fadeLen.value = String(d.fade_seconds ?? 1);
     const disp = await api("/api/signage/display").catch(() => ({ resolution: "auto", fit: "fit", hwdec: "v4l2m2m-copy", modes: [] }));
     const common = ["1920x1080", "1280x720"];
     const resSel = h("select", {}, h("option", { value: "auto" }, "Auto (the TV's choice)"),
@@ -1160,10 +1163,12 @@ VIEWS.screen = async (v) => {
       field("Seconds to show each image (unless set per image)", secs),
       field("Video sound", vSound),
       field("Video sound volume", h("div", { class: "row" }, h("div", { class: "grow" }, vVol), vVolOut)),
+      h("label", { class: "row", style: "margin:8px 0" }, fadeOn, h("span", {}, "Fade videos and pictures in and out (from and to black)")),
+      field("Fade length", fadeLen),
       h("p", { class: "small muted" }, "Recommended: off, so the music is the only sound. When a video plays with sound, the music pauses and picks up again after it. You can also turn sound on for single videos (Edit on a video). Video sound plays through the built-in output."),
       h("p", { class: "small muted" }, "Your logo and the overlay on top of videos are in Branding."),
       h("div", { class: "row end" }, btn("Save", async () => {
-        await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value, video_sound: vSound.value === "on", video_volume: +vVol.value } }), "Saved"); reload();
+        await act(() => api("/api/signage/settings", { method: "PUT", body: { default_playlist: def.value, image_seconds: +secs.value, video_sound: vSound.value === "on", video_volume: +vVol.value, fade: fadeOn.checked, fade_seconds: +fadeLen.value } }), "Saved"); reload();
       }, "primary"))));
     if (isAdmin() && disp) v.append(edgesCard(disp));
     optimizeCard(v, disp);
@@ -1277,7 +1282,59 @@ VIEWS.screen = async (v) => {
       h("div", { class: "row" },
         h("a", { class: "btn sm", href: "/api/signage/idle-preview", target: "_blank" }, "Preview screen"),
         h("a", { class: "btn sm", href: "/api/signage/idle-preview?hotspot=1", target: "_blank" }, "Preview setup screen"))));
+    v.append(await introCard());
     draw();
+  }
+
+  // Brand intro: a chosen video with the SpaCast CD animation on top, then the video plays out.
+  async function introCard() {
+    const it = await api("/api/signage/intro");
+    const videos = d.assets.filter((a) => a.kind === "video");
+    const vid = h("select", {}, h("option", { value: "" }, videos.length ? "Pick a video…" : "Upload a video in Videos & images first"),
+      videos.map((a) => h("option", { value: a.id }, a.name)));
+    vid.value = it.asset || "";
+    const txt = (k, ph) => h("input", { type: "text", value: it[k] || "", placeholder: ph });
+    const lead = txt("lead", "You are listening to"), title = txt("title", "SpaCast"), tag = txt("tagline", "Video and Music System"), url = txt("url", "spacast.ashurose.com");
+    const size = h("input", { type: "range", min: 25, max: 70, step: 5, value: it.size });
+    const sizeV = h("span", { class: "muted small" }, it.size + "%");
+    size.oninput = () => { sizeV.textContent = size.value + "%"; };
+    const hold = h("input", { type: "number", min: 0, max: 60, value: it.hold, style: "width:80px" });
+    const atStart = h("input", { type: "checkbox", checked: it.at_start });
+    const every = h("select", {}, [[0, "Never"], [15, "Every 15 minutes"], [30, "Every 30 minutes"], [60, "Every hour"], [120, "Every 2 hours"], [240, "Every 4 hours"]]
+      .map(([m, l]) => h("option", { value: m }, l)));
+    every.value = String(it.every_minutes);
+    if (every.value !== String(it.every_minutes)) every.append(h("option", { value: it.every_minutes, selected: true }, `Every ${it.every_minutes} minutes`));
+    const snd = h("input", { type: "checkbox", checked: it.sound });
+    const prev = h("img", { alt: "intro preview", style: "width:100%;border-radius:10px;aspect-ratio:16/9;background:#0a1214;object-fit:cover" });
+    let at = 5.5;
+    const show = (t) => { at = t; prev.src = `/api/signage/intro/preview?t=${t}&r=${Date.now()}`; };
+    const steps = h("div", { class: "row" }, [[0.7, "Case slides in"], [2.0, "CD comes out"], [5.5, "Full speed"], [8.5, "Back in"]]
+      .map(([t, l]) => btn(l, () => show(t), "sm")));
+    const body = () => ({ asset: vid.value || null, lead: lead.value, title: title.value, tagline: tag.value, url: url.value,
+      size: +size.value, hold: +hold.value, at_start: atStart.checked, every_minutes: +every.value, sound: snd.checked });
+    const save = () => api("/api/signage/intro", { method: "PUT", body: body() });
+    show(at);
+    return h("div", { class: "card" }, h("h2", {}, "Brand intro"),
+      h("p", { class: "small muted" }, "Plays a video you pick with the SpaCast CD animation on top: the case slides in, the CD comes out, spins up and goes back in, with your name and web address beside it. The video then plays to its end and the screen goes back to normal, with the CD for the song that's playing."),
+      prev, steps,
+      field("Intro video", vid),
+      h("div", { class: "row", style: "align-items:flex-start" },
+        h("img", { src: "/api/signage/intro/cover?t=" + Date.now(), alt: "cover", style: "width:72px;height:72px;object-fit:cover;border-radius:8px" }),
+        h("div", { class: "grow" }, h("b", {}, "CD cover"), h("p", { class: "small muted", style: "margin:2px 0 6px" }, it.custom_cover ? "Your own cover picture." : "The SpaCast cover."),
+          h("div", { class: "row" },
+            dropZone("Choose a cover picture", "image/*", async (files) => {
+              await act(() => upload("/api/signage/intro/cover", files.slice(0, 1), "file"), "Cover updated"); reload(); }),
+            it.custom_cover ? btn("Use the SpaCast cover", async () => { await act(() => api("/api/signage/intro/cover", { method: "DELETE" }), "SpaCast cover"); reload(); }, "sm") : null))),
+      field("Small line on top", lead), field("Name", title), field("Under the name", tag), field("Web address", url),
+      field("CD case size (height of the screen)", h("div", { class: "row" }, h("div", { class: "grow" }, size), sizeV)),
+      field("Seconds the case and words stay after the CD goes back in", hold),
+      h("label", { class: "row", style: "margin:8px 0" }, atStart, h("span", {}, "Play it when SpaCast starts up")),
+      field("Also play it", every),
+      h("label", { class: "row", style: "margin:8px 0" }, snd, h("span", {}, "Play the intro video's own sound (the music pauses)")),
+      h("div", { class: "row end" },
+        btn("Preview", async () => { await act(save, "Saved"); show(at); }, "sm"),
+        btn("Play on the TV now", async () => { await act(async () => { await save(); await api("/api/signage/intro/play", { method: "POST" }); }, "Starting the intro on the TV"); }),
+        btn("Save", async () => { await act(save, "Saved"); show(at); }, "primary")));
   }
 
   function playNow(kind, id, name) {
@@ -1295,9 +1352,12 @@ VIEWS.screen = async (v) => {
     const en = h("input", { type: "checkbox", checked: a.enabled });
     const snd = h("select", {}, h("option", { value: "" }, `Use the default (${d.video_sound ? "on" : "off"})`), h("option", { value: "on" }, "On: play its sound (music pauses)"), h("option", { value: "off" }, "Off: silent"));
     snd.value = a.sound === true ? "on" : a.sound === false ? "off" : "";
+    const fade = h("select", {}, h("option", { value: "" }, `Use the default (${d.fade !== false ? "on" : "off"})`), h("option", { value: "on" }, "On: fade in and out"), h("option", { value: "off" }, "Off: cut straight in and out"));
+    fade.value = a.fade === true ? "on" : a.fade === false ? "off" : "";
     const vars = Object.entries(a.variants || {}).map(([k, x]) => `${k.split("x")[1]}p ${x.error ? "⚠ failed" : x.original ? "✓ (original is perfect)" : "✓"}`).join(" · ");
     modal((close) => [h("h2", {}, "Edit"), field("Name", name),
       a.kind === "video" && a.has_audio !== false ? field("Sound", snd) : null,
+      field("Fade in and out", fade),
       a.kind === "video" && vars ? h("p", { class: "small muted" }, "Optimized copies: " + vars) : null,
       field(a.kind === "image" ? "Seconds on screen (blank = default)" : "Stop after seconds (blank = play the whole video)", dur),
       h("div", { class: "row" }, h("div", { class: "grow" }, field("Show from (optional)", sd)), h("div", { class: "grow" }, field("Until (optional)", ed))),
@@ -1308,7 +1368,8 @@ VIEWS.screen = async (v) => {
         h("span", { class: "grow" }), btn("Cancel", close),
         btn("Save", async () => { await act(() => api(`/api/signage/assets/${a.id}`, { method: "PUT",
           body: { name: name.value, duration: dur.value ? +dur.value : null, start_date: sd.value, end_date: ed.value, enabled: en.checked,
-            sound: snd.value === "on" ? true : snd.value === "off" ? false : null } }), "Saved"); close(); reload(); }, "primary"))]);
+            sound: snd.value === "on" ? true : snd.value === "off" ? false : null,
+            fade: fade.value === "on" ? true : fade.value === "off" ? false : null } }), "Saved"); close(); reload(); }, "primary"))]);
   }
   function editPlaylist(p) {
     let items = p ? p.items.map((i) => ({ ...i })) : [];

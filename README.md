@@ -62,6 +62,10 @@ It replaces Screenly/Anthias: it's much lighter (no Docker), so the Pi 3's 1 GB 
 
 **Logo on screen:** in **Screen → Branding** you can show your logo in a corner on top of every video and picture. Pick the corner, size, opacity and distance from the edge, with a live preview.
 
+**Brand intro (Screen → Branding):** pick a video and SpaCast plays it with its own animation on top: the screen dims, a big CD case (with the intro cover) slides in from the left, the CD comes out, spins up to full speed and goes back in, while "You are listening to / SpaCast / Video and Music System / spacast.ashurose.com" fades in beside it. The case then slides away, the video plays to its end, and the screen goes back to normal (the now-playing CD comes back for the song that's on). Plays at power-on, every N minutes if you like, or with **Play on the TV now**. The words, the cover picture and the case size can be changed.
+
+**Fades:** videos and pictures fade in from black and out to black (1 s; on by default, Screen → Screen settings). Each video can override it (Edit → Fade in and out).
+
 **Now playing (CD animation):** in **Screen → Now playing**, turn on an overlay that plays when a song starts: a CD case with the album cover slides in, the CD comes out and spins, then goes back in. You can set the corner, size, how far the CD comes out, spin time and speed, how long it stays, which song info shows (title, artist, album, time), opacity and smoothness. It has a live preview and a "Show it on the TV now" button.
 
 **TV picture:** in **Screen → Screen settings**, choose the resolution (720p is smoothest on a Pi 3), fit (Fill removes black bars), decoding and drawing mode. Turn on the **FPS meter** to see frames per second and dropped frames on the TV and in the page.

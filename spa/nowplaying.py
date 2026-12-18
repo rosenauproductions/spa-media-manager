@@ -113,12 +113,13 @@ class Renderer:
 
     ROTATIONS = 48
 
-    def __init__(self, song: dict, s: dict, screen_w: int, screen_h: int):
+    def __init__(self, song: dict, s: dict, screen_w: int, screen_h: int, rotations: int | None = None):
         self.s, self.song = s, song
+        self.ROTATIONS = rotations or Renderer.ROTATIONS
         self.sw, self.sh = screen_w, screen_h
         art = song.get("art") or default_art()
         art = art.convert("RGB")
-        h = max(60, int(screen_h * max(8, min(45, float(s["size"]))) / 100))
+        h = max(60, int(screen_h * max(8, min(70, float(s["size"]))) / 100))
         self.case_h = h
         self.case_w = int(h * 1.08)
         self.disc_d = int(h * 0.94)
@@ -513,7 +514,7 @@ class Overlay:
         """One step. Returns how long to sleep."""
         s = settings()
         sig = json_sig(s)
-        if not s["enabled"] or getattr(self.player, "idle_sig", "") in ("blank", "update", "airplay"):
+        if not s["enabled"] or getattr(self.player, "idle_sig", "") in ("blank", "update", "airplay", "intro"):
             self.hide()
             self.song_id, self.renderer = None, None
             return 1.0

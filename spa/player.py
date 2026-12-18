@@ -27,6 +27,7 @@ IDLE_IMAGE = config.STATE_DIR / "idle.png"
 SPLASH_IMAGE = Path("/dev/shm/spacast-splash.png") if Path("/dev/shm").is_dir() else config.STATE_DIR / "splash.png"
 BOOT_DONE = Path("/dev/shm/spacast-boot-shown")
 EDGE_TEST = config.STATE_DIR / "edge-test.json"
+FADE_ID = 8  # osd-overlay id of the black fade layer
 OVERLAY_RAW = config.STATE_DIR / "overlay.bgra"
 CORNERS = ("tl", "tr", "bl", "br")
 
@@ -213,6 +214,10 @@ class Player:
         self.stats_check = 0.0
         self.stats_base: tuple[float, int] | None = None
         self.last_alive = 0.0
+        from . import intro
+
+        self.intro_due = intro.Due()
+        self.intro_cache: tuple[str, object] | None = None
         self.session_check = 0.0
         self.session_text = ""
 
@@ -250,6 +255,7 @@ class Player:
         self.mpv = Mpv(str(config.MPV_SOCKET))
         self.mpv.connect()
         self.overlay_sig = ""  # a new mpv has no overlay yet
+        self.cover_level = 0.0
 
     def ensure_mpv(self) -> None:
         if self.proc is not None and self.proc.poll() is not None:
@@ -407,6 +413,7 @@ class Player:
             return False
         log.info("update running: showing the update screen")
         self.clear_overlay()
+        self.fade_clear()
         self.idle_sig = "update"  # the now-playing overlay steps aside too
         self.nowplaying.hide()
         size = self.screen_size() or "1920x1080"
@@ -447,6 +454,7 @@ class Player:
         if config.read_json(EDGE_TEST, {}).get("until", 0) < time.time():
             return False
         self.clear_overlay()
+        self.fade_clear()
         self.idle_sig = "airplay"  # (the now-playing overlay steps aside, as for AirPlay)
         self.nowplaying.hide()
         size = self.screen_size() or "1920x1080"
@@ -468,6 +476,7 @@ class Player:
             return False
         log.info("AirPlay screen mirroring from %s", airplay_in.state().get("client", "?"))
         self.clear_overlay()
+        self.fade_clear()
         self.idle_sig = "airplay"
         self.nowplaying.hide()
         m = self.mpv
@@ -492,6 +501,105 @@ class Player:
             m.command("set_property", "cache", "auto")
             self.idle_sig = ""
             log.info("AirPlay screen mirroring ended")
+        return True
+
+    # --- brand intro: a chosen video with the SpaCast CD animation on top ---
+    def intro_animation(self, s: dict, w: int, h: int):
+        """Build (or re-use) the intro animation; drawing the CD takes a few seconds on a Pi 3."""
+        from . import intro
+
+        cover = intro.cover_path()
+        key = json.dumps([s, w, h, config.overscan(), str(cover), cover.stat().st_mtime if cover.exists() else 0], sort_keys=True, default=str)
+        if self.intro_cache and self.intro_cache[0] == key:
+            return self.intro_cache[1]
+        anim = intro.Animation(s, w, h, cover)
+        self.intro_cache = (key, anim)
+        return anim
+
+    def intro_screen(self) -> bool:
+        """Play the brand intro if it's due (asked for, power-on, or every N minutes). True if it played."""
+        from . import airplay_in, intro
+
+        why = self.intro_due.why()
+        if not why:
+            return False
+        self.intro_due.played()
+        s = intro.settings()
+        item = intro.video(s)
+        if not item:
+            log.info("brand intro: no video chosen")
+            return False
+        if self.plan()["label"] == "Screen blanked":
+            return False  # closed hours / screen blanked: no intro
+        path = library.play_path(item, self.screen_size())
+        if not path.exists():
+            log.warning("brand intro: missing file %s", path)
+            return False
+        log.info("brand intro (%s): %s", why, item["name"])
+        self.clear_overlay()
+        self.fade_clear()
+        self.idle_sig = "intro"
+        self.nowplaying.hide()
+        m = self.mpv
+        sound = bool(s.get("sound")) and item.get("has_audio", True)
+        if sound:
+            self.pause_music()
+            m.command("set_property", "volume", float(config.load_settings()["signage"].get("video_volume", 80)))
+        else:
+            self.resume_music()
+        m.command("set_property", "loop-file", "no")
+        m.command("set_property", "aid", "auto" if sound else "no")
+        # Draw the CD while the video starts.
+        box: dict = {}
+
+        def build():
+            try:
+                size = self.screen_size() or "1920x1080"
+                w, h = (int(x) for x in size.split("x"))
+                sw = int(self.prop("osd-width") or 0) or w
+                sh = int(self.prop("osd-height") or 0) or h
+                box["anim"] = self.intro_animation(s, sw, sh)
+            except Exception as e:
+                log.warning("brand intro animation: %s", e)
+                box["anim"] = None
+
+        m.drain()
+        m.command("loadfile", str(path), "replace")
+        anim = None
+        try:
+            if not m.wait_event({"start-file"}, 10):
+                return True
+            write_state(state="intro", asset=item["id"], name=item["name"], kind="video", label="Brand intro")
+            m.wait_event({"playback-restart", "video-reconfig"}, 4)
+            builder = threading.Thread(target=build, daemon=True)
+            builder.start()
+            t0 = None
+            idle_seen = 0
+            while not self.stopping:
+                self.alive()
+                if t0 is None and not builder.is_alive():
+                    anim = box.get("anim")
+                    t0 = time.monotonic()
+                delay = 0.25
+                if anim is not None and not anim.done(time.monotonic() - t0):
+                    delay = anim.step(m, time.monotonic() - t0)
+                elif anim is not None:
+                    anim.clear(m)
+                    anim = None
+                ev = m.wait_event({"end-file"}, delay)
+                if ev:
+                    break
+                if splash.update_status() or airplay_in.screen_active() or self.intro_due.requested():
+                    break
+                idle_seen = idle_seen + 1 if delay >= 0.25 and self.prop("idle-active") is True else 0
+                if idle_seen >= 3:
+                    break
+        finally:
+            if anim is not None:
+                anim.clear(m)
+            self.idle_sig = ""
+            self.overlay_sig = ""
+            log.info("brand intro finished")
         return True
 
     # --- auto recovery: tell systemd we're alive (WatchdogSec restarts a frozen player) ---
@@ -597,6 +705,7 @@ class Player:
     def idle_screen(self, label: str) -> None:
         """Nothing to play: show the SpaCast logo with how to connect (or black when blanked)."""
         self.clear_overlay()
+        self.fade_clear()
         self.resume_music()  # a video with sound may have paused the music
         if label == "Screen blanked":
             if self.idle_sig != "blank":
@@ -622,6 +731,56 @@ class Player:
         self.last_ips = info["ips"]  # the picture already shows the address
         write_state(state="idle", label=label, asset=None)
 
+    # --- fades: a black layer on top of the picture (cheap ASS drawing, the video stays hardware decoded) ---
+    def wants_fade(self, item: dict) -> bool:
+        if item.get("fade") is not None:
+            return bool(item["fade"])
+        return bool(config.load_settings()["signage"].get("fade", True))
+
+    def set_cover(self, level: float) -> None:
+        """Cover the screen with black: 0 = clear, 1 = fully black."""
+        level = round(max(0.0, min(1.0, level)), 2)
+        if level == getattr(self, "cover_level", 0.0):
+            return
+        self.cover_level = level
+        if level <= 0:
+            self.mpv.command("osd-overlay", FADE_ID, "none", "")
+            return
+        a = "&H%02X&" % round((1 - level) * 255)
+        self.mpv.command("osd-overlay", FADE_ID, "ass-events",
+                         "{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H000000&\\1a" + a + "\\p1}m -20 -20 l 1320 -20 1320 740 -20 740{\\p0}")
+
+    def fade_clear(self) -> None:
+        try:
+            self.set_cover(0)
+        except Exception:
+            pass
+
+    def fade_in(self, seconds: float, volume: float | None) -> None:
+        """Lift the black layer (and bring the video's sound up) over `seconds`."""
+        start = time.monotonic()
+        while True:
+            k = min(1.0, (time.monotonic() - start) / seconds)
+            e = k * k * (3 - 2 * k)
+            self.set_cover(1 - e)
+            if volume is not None:
+                self.mpv.command("set_property", "volume", volume * e)
+            if k >= 1:
+                return
+            self.alive()
+            time.sleep(1 / 20)
+
+    def time_left(self, item: dict, is_image: bool, seconds: float, started: float) -> float | None:
+        """Seconds until this item ends, or None if unknown."""
+        if is_image:
+            return seconds - (time.time() - started) if seconds else None
+        dur, pos = self.prop("duration"), self.prop("time-pos")
+        left = (float(dur) - float(pos)) if isinstance(dur, (int, float)) and isinstance(pos, (int, float)) else None
+        if seconds:  # a "stop after" time on the video
+            cap = seconds - (time.time() - started)
+            left = cap if left is None else min(left, cap)
+        return left
+
     def play_item(self, item: dict, plan_sig: str, single: bool) -> str:
         """Play one asset. Returns 'done', 'changed' (schedule changed) or 'error'."""
         path = library.play_path(item, self.screen_size())
@@ -638,12 +797,16 @@ class Player:
         elif item.get("duration"):
             seconds = float(item["duration"])  # optional cap on how long a video plays
         sound = self.wants_sound(item)
+        fade = self.wants_fade(item)
+        fade_s = max(0.2, min(5.0, float(settings["signage"].get("fade_seconds", 1.0))))
+        volume = float(settings["signage"].get("video_volume", 80))
         if sound:
             self.pause_music()
-            m.command("set_property", "volume", float(settings["signage"].get("video_volume", 80)))
+            m.command("set_property", "volume", 0.0 if fade else volume)
         else:
             self.resume_music()
         m.command("set_property", "aid", "auto" if sound else "no")
+        self.set_cover(1 if fade else 0)  # start from black (it already is after a fade-out)
         m.drain()
         m.command("loadfile", str(path), "replace")
         if not m.wait_event({"start-file"}, 10):
@@ -658,8 +821,11 @@ class Player:
         self.overlay_sig = ""
         self.update_overlay(force=True)
         self.nowplaying.redraw()
+        if fade:
+            self.fade_in(fade_s, volume if sound else None)
         self.stats_base = None
         idle_seen = 0
+        fading_out = False
         while True:
             self.alive()
             self.session_osd()
@@ -668,6 +834,8 @@ class Player:
             from . import airplay_in
 
             if airplay_in.screen_active() or config.read_json(EDGE_TEST, {}).get("until", 0) >= time.time():
+                return "changed"
+            if self.intro_due.requested():
                 return "changed"
             self.apply_overscan()
             # mpv has nothing loaded (a lost end-file, or the screen dropped out): move on, don't sit
@@ -680,13 +848,31 @@ class Player:
             self.update_overlay()
             if not is_image:
                 self.update_stats()
-            ev = m.wait_event({"end-file"}, 1)
+            wait = 1.0
+            if fade and not single:
+                left = self.time_left(item, is_image, seconds, started)
+                if left is not None and left <= fade_s:
+                    fading_out = True
+                    e = max(0.0, left) / fade_s
+                    self.set_cover(1 - e * e * (3 - 2 * e))
+                    if sound:
+                        m.command("set_property", "volume", volume * e)
+                    wait = 1 / 20
+                elif left is not None:
+                    wait = max(1 / 20, min(1.0, left - fade_s))
+            ev = m.wait_event({"end-file"}, wait)
             if ev:
+                if fading_out:
+                    self.set_cover(1)  # end on black; the next item fades in from it
+                elif not fade:
+                    self.set_cover(0)
                 return "error" if ev.get("reason") == "error" else "done"
             if self.plan_signature() != plan_sig:
                 return "changed"
             # Images end on their own; the extra 15 s is only a safety net.
             if not single and time.time() - started > limit + (15 if is_image else 0):
+                if fading_out:
+                    self.set_cover(1)
                 return "done"
 
     def plan(self) -> dict:
@@ -713,7 +899,7 @@ class Player:
                 self.alive()
                 self.ensure_mpv()
                 self.apply_overscan()
-                if self.update_screen() or self.airplay_screen() or self.edge_test_screen():
+                if self.update_screen() or self.airplay_screen() or self.edge_test_screen() or self.intro_screen():
                     continue
                 plan = self.plan()
                 sig = self.plan_signature()
@@ -728,7 +914,8 @@ class Player:
 
                         self.apply_overscan()
                         if (self.plan_signature() != sig or splash.update_status() or airplay_in.screen_active()
-                                or config.read_json(EDGE_TEST, {}).get("until", 0) >= time.time()):
+                                or config.read_json(EDGE_TEST, {}).get("until", 0) >= time.time()
+                                or self.intro_due.why()):
                             break
                     continue
                 self.idle_sig = ""
@@ -742,6 +929,8 @@ class Player:
                         failures.pop(item["id"], None)
                     if result == "changed":
                         failures.clear()
+                        break
+                    if self.intro_due.why():  # every-N-minutes intro: between videos
                         break
             except (ConnectionError, OSError) as e:
                 log.error("player problem: %s; restarting mpv", e)

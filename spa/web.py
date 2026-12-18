@@ -813,6 +813,8 @@ def signage_all():
         "image_seconds": config.load_settings()["signage"]["image_seconds"],
         "video_sound": bool(config.load_settings()["signage"].get("video_sound")),
         "video_volume": config.load_settings()["signage"].get("video_volume", 80),
+        "fade": bool(config.load_settings()["signage"].get("fade", True)),
+        "fade_seconds": config.load_settings()["signage"].get("fade_seconds", 1.0),
         "imports": media_tools.import_jobs(),
     }
 
@@ -841,7 +843,7 @@ def signage_import(body: dict = Body(...)):
     return media_tools.import_url(url, body.get("name") or None)
 
 
-ASSET_FIELDS = {"name", "enabled", "duration", "start_date", "end_date", "sound"}
+ASSET_FIELDS = {"name", "enabled", "duration", "start_date", "end_date", "sound", "fade"}
 
 
 @app.put("/api/signage/assets/{aid}")
@@ -856,6 +858,8 @@ def asset_edit(aid: str, body: dict = Body(...)):
             a["duration"] = None
         if a.get("sound") not in (None, True, False):
             a["sound"] = None
+        if a.get("fade") not in (None, True, False):
+            a["fade"] = None
     return a
 
 
@@ -1024,6 +1028,13 @@ def signage_settings(body: dict = Body(...)):
         config.save_settings({"signage": {"video_sound": bool(body["video_sound"])}})
     if "video_volume" in body:
         config.save_settings({"signage": {"video_volume": max(0, min(100, int(body["video_volume"])))}})
+    if "fade" in body:
+        config.save_settings({"signage": {"fade": bool(body["fade"])}})
+    if "fade_seconds" in body:
+        try:
+            config.save_settings({"signage": {"fade_seconds": max(0.2, min(5.0, round(float(body["fade_seconds"]), 1)))}})
+        except (TypeError, ValueError):
+            bad("Bad fade length")
     display = {}
     if "resolution" in body:
         res = str(body["resolution"])
@@ -1252,6 +1263,83 @@ def logo_reset():
     for old in idlescreen.LOGO_DIR.glob("logo.*"):
         old.unlink()
     return {"ok": True}
+
+
+# ---- brand intro: a chosen video with the SpaCast CD animation on top ----
+@app.get("/api/signage/intro")
+def intro_get():
+    from . import intro
+
+    s = intro.settings()
+    v = intro.video(s)
+    return {**s, "video_name": v["name"] if v else None, "custom_cover": intro.cover_path() != intro.DEFAULT_COVER}
+
+
+@app.put("/api/signage/intro")
+def intro_put(body: dict = Body(...)):
+    from . import intro
+
+    try:
+        intro.save(body)
+    except ValueError as e:
+        bad(str(e))
+    return intro_get()
+
+
+@app.post("/api/signage/intro/play")
+def intro_play():
+    from . import intro
+
+    if not intro.video():
+        bad("Pick the intro video first")
+    intro.request()
+    return {"ok": True}
+
+
+@app.get("/api/signage/intro/cover")
+def intro_cover_get():
+    from . import intro
+
+    return FileResponse(intro.cover_path(), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/signage/intro/cover")
+async def intro_cover_upload(file: UploadFile = File(...)):
+    from . import intro
+
+    try:
+        intro.set_cover(await file.read())
+    except Exception:
+        bad("That isn't a picture (use PNG or JPG)")
+    return {"ok": True}
+
+
+@app.delete("/api/signage/intro/cover")
+def intro_cover_reset():
+    from . import intro
+
+    intro.reset_cover()
+    return {"ok": True}
+
+
+@app.get("/api/signage/intro/preview")
+def intro_preview(t: float = 5.5):
+    """A still of the intro animation at t seconds, over the intro video's thumbnail."""
+    from PIL import Image
+
+    from . import intro
+
+    s = intro.settings()
+    back = None
+    v = intro.video(s)
+    if v:
+        thumb = config.THUMBS_DIR / f"{v['id']}.jpg"
+        if thumb.exists():
+            back = Image.open(thumb)
+    img = intro.Animation(s, 960, 540).preview(max(0.0, min(60.0, t)), back)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85)
+    return Response(content=buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/signage/skip")
