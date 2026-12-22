@@ -85,6 +85,28 @@ function confirmBox(text, yesLabel = "Delete") {
     h("div", { class: "row end" }, btn("Cancel", () => { close(); res(false); }),
       btn(yesLabel, () => { close(); res(true); }, "primary"))]));
 }
+// Weekly automatic backups kept on the Pi (the newest 4).
+function autoBackups(reload) {
+  const box = h("div", { style: "margin-top:12px" });
+  async function load() {
+    const r = await api("/api/backups").catch(() => null);
+    if (!r) return;
+    box.innerHTML = "";
+    box.append(h("h3", {}, "Automatic backups on the Pi"),
+      h("p", { class: "small muted" }, `Saved by itself once a week; the newest ${r.keep} are kept. Every setup file also keeps a last-good copy that comes back by itself if a power cut ever damages it.`),
+      h("ul", { class: "list" }, ...(r.items.length ? r.items.map((b) => h("li", {},
+        h("div", { class: "t" }, h("b", {}, new Date(b.at * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" })),
+          h("div", { class: "small muted" }, fmtSize(b.size))),
+        h("a", { class: "btn sm", href: "/api/backups/" + encodeURIComponent(b.name), download: "" }, "Download"),
+        btn("Restore", async () => { if (await confirmBox("Put back the settings, schedules, playlists and streams from this backup?", "Restore")) {
+          await act(() => api(`/api/backups/${encodeURIComponent(b.name)}/restore`, { body: {} }), "Restored"); reload(); } }, "sm")))
+        : [h("li", { class: "muted" }, "None yet: the first one is saved a few minutes after start-up.")])),
+      h("div", { class: "row end" }, btn("Save one now", async () => { await act(() => api("/api/backups", { body: {} }), "Backup saved"); load(); }, "sm")));
+  }
+  load();
+  return box;
+}
+
 // Safe unplug: shut down, then say when it's safe (the page can no longer reach the Pi + a few seconds).
 async function safeUnplug() {
   if (!(await confirmBox("Shut SpaCast down so it can be unplugged safely? Music and the TV stop. Plug it back in to start again.", "Shut down"))) return;
@@ -1757,7 +1779,8 @@ VIEWS.admin = async (v) => {
         h("p", { class: "small muted" }, "Settings, schedules, playlists and streams (not the media files)."),
         h("div", { class: "row" }, h("a", { class: "btn", href: "/api/backup", download: "" }, "Download backup"),
           dropZone("Restore: tap to choose a backup .zip", ".zip", async (files) => {
-            await act(() => upload("/api/restore", files.slice(0, 1), "file"), "Restored"); reload(); }))),
+            await act(() => upload("/api/restore", files.slice(0, 1), "file"), "Restored"); reload(); })),
+        autoBackups(reload)),
       h("div", { class: "card" }, h("h2", {}, "System"),
         h("p", { class: "small" }, `Address: ${sys.ips.join(", ") || "none"} · Disk: ${fmtSize(sys.disk.free)} free of ${fmtSize(sys.disk.total)}`),
         h("p", { class: "small" }, Object.entries(sys.services).map(([k, on]) => h("span", { class: "pill " + (on ? "on" : "off"), style: "margin-right:6px" }, `${k} ${on ? "running" : "stopped"}`))),

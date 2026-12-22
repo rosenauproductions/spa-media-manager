@@ -508,7 +508,7 @@ def preview_png(bg: Image.Image | None, phase: str = "spin", song: dict | None =
 
 
 # ---------------- the TV overlay (runs in the player process) ----------------
-TRIGGER = config.STATE_DIR / "nowplaying-trigger"
+TRIGGER = config.RUN_DIR / "nowplaying-trigger"
 OVERLAY_ID = 2
 
 

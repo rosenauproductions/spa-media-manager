@@ -317,6 +317,24 @@ if [ "$(hostname)" = raspberrypi ] && [ "$MODE" = install ]; then
 fi
 systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
 
+# ---------------------------------------------------------------- power-cut safety
+say "Power-cut safety: small system logs, check the card at boot"
+mkdir -p /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/spacast.conf <<'EOF2'
+# SpaCast: keep the system log small so it can't fill or churn the SD card.
+[Journal]
+SystemMaxUse=40M
+SystemMaxFileSize=8M
+RuntimeMaxUse=16M
+MaxRetentionSec=1month
+EOF2
+systemctl restart systemd-journald >/dev/null 2>&1 || true
+journalctl --vacuum-size=40M >/dev/null 2>&1 || true
+# Repair the file system by itself at boot after a power cut (Pi OS normally has this already).
+if [ -f "$CMDLINE" ] && ! grep -q 'fsck.repair' "$CMDLINE"; then
+  sed -i "1 s/\$/ fsck.repair=yes/" "$CMDLINE"
+fi
+
 # Turn off Screenly / Anthias if it's here (not deleted; just stopped).
 if systemctl list-unit-files 2>/dev/null | grep -q '^anthias'; then
   say "Stopping Anthias (Screenly) so it doesn't fight for the screen"

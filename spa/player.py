@@ -23,12 +23,12 @@ from . import config, idlescreen, library, nowplaying, splash, sysinfo
 
 log = logging.getLogger("spa.player")
 MAX_VIDEO_SECONDS = 6 * 3600
-IDLE_IMAGE = config.STATE_DIR / "idle.png"
+IDLE_IMAGE = config.RUN_DIR / "idle.png"
 SPLASH_IMAGE = Path("/dev/shm/spacast-splash.png") if Path("/dev/shm").is_dir() else config.STATE_DIR / "splash.png"
 BOOT_DONE = Path("/dev/shm/spacast-boot-shown")
-EDGE_TEST = config.STATE_DIR / "edge-test.json"
+EDGE_TEST = config.RUN_DIR / "edge-test.json"
 FADE_ID = 8  # osd-overlay id of the black fade layer
-OVERLAY_RAW = config.STATE_DIR / "overlay.bgra"
+OVERLAY_RAW = config.RUN_DIR / "overlay.bgra"
 CORNERS = ("tl", "tr", "bl", "br")
 
 

@@ -28,8 +28,8 @@ DEFAULTS = {
     "random": True,
     "pause_minutes": 10,     # after someone presses pause or stop, start again after this long (0 = stay paused)
 }
-STATUS = config.STATE_DIR / "always-play.json"
-USER_PAUSE = config.STATE_DIR / "music-paused-by-user"
+STATUS = config.RUN_DIR / "always-play.json"  # in memory: rewritten every 15 s
+USER_PAUSE = config.RUN_DIR / "music-paused-by-user"
 VIDEO_SOUND_FLAG = Path("/dev/shm/spacast-video-sound") if Path("/dev/shm").is_dir() else config.STATE_DIR / "video-sound"
 
 

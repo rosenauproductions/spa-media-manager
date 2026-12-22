@@ -12,12 +12,18 @@ DATA_DIR = Path(os.environ.get("SPA_DATA", "/var/lib/spa-media-manager"))
 MUSIC_DIR = DATA_DIR / "music"
 SIGNAGE_DIR = DATA_DIR / "signage"
 STATE_DIR = DATA_DIR / "state"
+# Things that change every few seconds and don't need to survive a power cut (status, triggers,
+# pictures for the TV) live in memory, so the SD card is only written when something real changes.
+_DEFAULT_DATA = "/var/lib/spa-media-manager"
+RUN_DIR = Path(os.environ.get("SPA_RUN") or ("/dev/shm/spacast" if str(DATA_DIR) == _DEFAULT_DATA and os.path.isdir("/dev/shm")
+                                             else str(DATA_DIR / "run")))
+BACKUP_DIR = DATA_DIR / "backups"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 STREAMS_FILE = DATA_DIR / "streams.json"
 SIGNAGE_FILE = DATA_DIR / "signage.json"
 THUMBS_DIR = DATA_DIR / "thumbs"
 MPV_SOCKET = Path(os.environ.get("SPA_MPV_SOCKET", str(STATE_DIR / "mpv.sock")))
-SIGNAGE_STATE = STATE_DIR / "signage.json"
+SIGNAGE_STATE = RUN_DIR / "signage.json"
 MPD_HOST = os.environ.get("SPA_MPD_HOST", "localhost")
 MPD_PORT = int(os.environ.get("SPA_MPD_PORT", "6600"))
 ADMIN_CMD = os.environ.get("SPA_ADMIN_CMD", "/usr/local/sbin/spa-admin")
@@ -68,7 +74,7 @@ _lock = threading.Lock()
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, MUSIC_DIR, SIGNAGE_DIR, STATE_DIR, THUMBS_DIR, MUSIC_DIR / "Uploads", MUSIC_DIR / "YouTube"):
+    for d in (DATA_DIR, MUSIC_DIR, SIGNAGE_DIR, STATE_DIR, RUN_DIR, THUMBS_DIR, MUSIC_DIR / "Uploads", MUSIC_DIR / "YouTube"):
         d.mkdir(parents=True, exist_ok=True)
 
 
@@ -82,18 +88,117 @@ def _merge(base: dict, extra: dict) -> dict:
     return out
 
 
+def _last_good(path: Path) -> Path:
+    return path.with_name(path.name + ".last-good")
+
+
+# Files that hold your setup: saved straight to the card, with a last-good copy beside each.
+def important(path: Path) -> bool:
+    return path.parent == DATA_DIR and path.suffix == ".json"
+
+
 def read_json(path: Path, default):
     try:
-        return json.loads(path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError):
+        text = path.read_text()
+        if not text.strip():
+            raise json.JSONDecodeError("empty file", "", 0)
+        return json.loads(text)
+    except FileNotFoundError:
+        if not important(path) or not _last_good(path).exists():
+            return copy.deepcopy(default)
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+        if not important(path):
+            return copy.deepcopy(default)
+    # A setup file is missing or damaged (a power cut on a very unlucky moment): use the last-good copy.
+    try:
+        data = json.loads(_last_good(path).read_text())
+    except (OSError, ValueError):
         return copy.deepcopy(default)
+    try:
+        write_json(path, data, keep_last_good=False)
+        _note_restored(path)
+    except OSError:
+        pass
+    return data
 
 
-def write_json(path: Path, data) -> None:
+def _note_restored(path: Path) -> None:
+    import logging
+
+    logging.getLogger("spa.config").warning("%s was damaged; restored the last good copy", path.name)
+    try:
+        from . import recovery
+
+        recovery.note(f"{path.name} was damaged (power cut?)", "restored its last good copy")
+    except Exception:
+        pass
+
+
+def _fsync_dir(d: Path) -> None:
+    try:
+        fd = os.open(str(d), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def write_json(path: Path, data, keep_last_good: bool = True) -> None:
+    """Write via a temporary file + rename, so a power cut leaves the old or the new file, never half
+    of one. Setup files are also flushed to the card right away and keep a last-good copy."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
+    text = json.dumps(data, indent=2)
+    durable = important(path)
+    try:  # keep the file's permissions (users.json is private)
+        mode = path.stat().st_mode & 0o777
+    except OSError:
+        mode = None
+    with open(tmp, "w") as f:
+        if mode is not None:
+            os.chmod(tmp, mode)
+        f.write(text)
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
+    if durable and keep_last_good and path.exists():
+        try:
+            old = path.read_text()
+            json.loads(old)  # only a good file becomes the last-good copy
+            lg = _last_good(path)
+            lgt = lg.with_suffix(lg.suffix + ".tmp")
+            with open(lgt, "w") as f:
+                if mode is not None:
+                    os.chmod(lgt, mode)
+                f.write(old)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(lgt, lg)
+        except (OSError, ValueError):
+            pass
     os.replace(tmp, path)
+    if durable:
+        _fsync_dir(path.parent)
+
+
+def check_files() -> list[str]:
+    """At start-up: make sure every setup file reads; restore damaged ones. Returns what it fixed."""
+    fixed = []
+    for p in sorted(DATA_DIR.glob("*.json")):
+        try:
+            json.loads(p.read_text())
+        except (OSError, ValueError):
+            if _last_good(p).exists():
+                read_json(p, None)
+                fixed.append(p.name)
+    for lg in DATA_DIR.glob("*.json.last-good"):
+        main = DATA_DIR / lg.name[: -len(".last-good")]
+        if not main.exists():
+            read_json(main, None)
+            fixed.append(main.name)
+    return fixed
 
 
 def load_settings() -> dict:

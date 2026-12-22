@@ -6,6 +6,7 @@ import contextlib
 import datetime as dt
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,6 +31,9 @@ MUSIC_EXT = {".mp3", ".m4a", ".aac", ".flac", ".ogg", ".oga", ".opus", ".wav", "
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     config.ensure_dirs()
+    fixed = config.check_files()  # a damaged setup file (power cut) comes back from its last-good copy
+    if fixed:
+        logging.getLogger("spa.web").warning("restored after a power cut: %s", ", ".join(fixed))
     if os.environ.get("SPA_NO_BACKGROUND") != "1":
         output_manager.start()
         drive.start()
@@ -46,6 +50,9 @@ async def lifespan(_app):
         from . import alwaysplay
 
         alwaysplay.checker.start()
+        from . import backups
+
+        backups.start()
     yield
 
 
@@ -1101,7 +1108,7 @@ def signage_settings(body: dict = Body(...)):
         config.save_settings({"signage": {"overscan": clean}})
     if "edge_test" in body:  # seconds to show the edge test picture on the TV (0 = stop)
         secs = max(0, min(600, int(body["edge_test"] or 0)))
-        config.write_json(config.STATE_DIR / "edge-test.json", {"until": time.time() + secs if secs else 0})
+        config.write_json(config.RUN_DIR / "edge-test.json", {"until": time.time() + secs if secs else 0})
     if "show_stats" in body:  # no restart needed: the player checks it every 2 s
         config.save_settings({"signage": {"show_stats": bool(body["show_stats"])}})
     if "hwdec" in body:
@@ -1267,7 +1274,7 @@ def idle_preview(hotspot: bool = False):
     info = idlescreen.gather()
     if hotspot:
         info.update(hotspot=True)
-    dest = config.STATE_DIR / "idle-preview.png"
+    dest = config.RUN_DIR / "idle-preview.png"
     idlescreen.render(info, dest)
     return FileResponse(dest, headers={"Cache-Control": "no-store"})
 
@@ -1783,40 +1790,56 @@ def shortcut(platform: str, request: Request):
 # ---------------- backup / restore of settings (not media) ----------------
 @app.get("/api/backup")
 def backup():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in (config.SETTINGS_FILE, config.SIGNAGE_FILE, config.STREAMS_FILE):
-            if p.exists():
-                z.write(p, p.name)
-        pl_dir = config.DATA_DIR / "playlists"
-        if pl_dir.exists():
-            for p in pl_dir.glob("*.m3u"):
-                z.write(p, f"playlists/{p.name}")
-    buf.seek(0)
+    from . import backups
+
     name = f"spa-backup-{dt.date.today()}.zip"
-    return StreamingResponse(buf, media_type="application/zip",
-                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return Response(content=backups.make_zip(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.post("/api/restore")
 async def restore(file: UploadFile = File(...)):
-    data = await file.read()
+    from . import backups
+
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        bad("That isn't a backup zip")
-    allowed = {"settings.json", "signage.json", "streams.json"}
-    restored = []
-    for n in z.namelist():
-        if n in allowed:
-            json.loads(z.read(n))  # validate
-            (config.DATA_DIR / n).write_bytes(z.read(n))
-            restored.append(n)
-        elif n.startswith("playlists/") and n.endswith(".m3u") and "/" not in n[10:]:
-            (config.DATA_DIR / "playlists").mkdir(exist_ok=True)
-            (config.DATA_DIR / n).write_bytes(z.read(n))
-            restored.append(n)
-    return {"restored": restored}
+        return {"restored": backups.restore_zip(await file.read())}
+    except (zipfile.BadZipFile, ValueError):
+        bad("That isn't a SpaCast backup zip")
+
+
+@app.get("/api/backups")
+def backups_list():
+    from . import backups
+
+    return {"items": backups.listing(), "keep": backups.KEEP}
+
+
+@app.post("/api/backups")
+def backups_save_now():
+    from . import backups
+
+    backups.save_now()
+    return backups_list()
+
+
+@app.get("/api/backups/{name}")
+def backups_download(name: str):
+    from . import backups
+
+    p = backups.path_for(name)
+    if not p:
+        bad("Not found", 404)
+    return FileResponse(p, filename=p.name, media_type="application/zip")
+
+
+@app.post("/api/backups/{name}/restore")
+def backups_restore(name: str):
+    from . import backups
+
+    p = backups.path_for(name)
+    if not p:
+        bad("Not found", 404)
+    return {"restored": backups.restore_zip(p.read_bytes())}
 
 
 class _QuietPolls:

@@ -29,7 +29,7 @@ def test_edge_test_api(monkeypatch):
     monkeypatch.setattr(web.sysinfo, "admin", lambda *a, **k: {"ok": True})
     web.signage_settings({"overscan": {"left": 3, "right": 3, "top": 2, "bottom": 2}, "edge_test": 60})
     assert config.load_settings()["signage"]["overscan"]["left"] == 3
-    assert config.read_json(config.STATE_DIR / "edge-test.json", {})["until"] > 0
+    assert config.read_json(config.RUN_DIR / "edge-test.json", {})["until"] > 0
 
 
 def test_music_output_named_after_real_card(monkeypatch):

@@ -37,7 +37,7 @@ DEFAULTS = {
     "hold": 4,              # seconds the case and text stay after the CD goes back in
     "sound": False,         # the intro video's own sound (off: the music keeps playing)
 }
-REQUEST = config.STATE_DIR / "intro-request"
+REQUEST = config.RUN_DIR / "intro-request"
 BOOT_FLAG = Path("/dev/shm/spacast-intro-played") if Path("/dev/shm").is_dir() else config.STATE_DIR / "intro-played"
 CASE_ID, TEXT_ID, DISC_ID = 5, 6, 7
 FPS = 20
