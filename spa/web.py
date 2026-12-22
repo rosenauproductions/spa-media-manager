@@ -1576,7 +1576,18 @@ def me(request: Request):
         "needs_setup": not auth.users(),
         "remote": request.state.remote,
         "hostname": os.uname().nodename,
+        "jukebox": config.load_settings()["jukebox"],
     }
+
+
+@app.put("/api/system/jukebox")
+def jukebox_settings(body: dict = Body(...)):
+    """Jukebox mode: off by default. On, SpaCast shows a Jukebox tab that opens the jukebox's phone page."""
+    url = str(body.get("url", "")).strip()
+    if url and not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    config.save_settings({"jukebox": {"enabled": bool(body.get("enabled")), "url": url}})
+    return config.load_settings()["jukebox"]
 
 
 @app.post("/api/setup")

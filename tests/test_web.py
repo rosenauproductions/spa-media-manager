@@ -85,3 +85,16 @@ def test_zip_upload_endpoint(monkeypatch):
             break
         time.sleep(0.05)
     assert j["status"] == "done", j
+
+
+def test_jukebox_mode_is_off_by_default():
+    c = client()
+    if c.get("/api/me").json()["needs_setup"]:
+        c.post("/api/setup", json={"username": "Chris", "password": "longpassword"}, headers=H)
+    else:
+        c.post("/api/login", json={"username": "Chris", "password": "longpassword"}, headers=H)
+    assert c.get("/api/me").json()["jukebox"] == {"enabled": False, "url": ""}
+    r = c.put("/api/system/jukebox", json={"enabled": True, "url": "192.168.68.127:8097"}, headers=H).json()
+    assert r == {"enabled": True, "url": "http://192.168.68.127:8097"}
+    assert c.get("/api/me").json()["jukebox"]["enabled"] is True
+    c.put("/api/system/jukebox", json={"enabled": False, "url": ""}, headers=H)
