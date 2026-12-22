@@ -585,6 +585,7 @@ class Player:
             builder.start()
             t0 = None
             idle_seen = 0
+            handed_back = False
             while not self.stopping:
                 self.alive()
                 if t0 is None and not builder.is_alive():
@@ -593,9 +594,18 @@ class Player:
                 delay = 0.25
                 if anim is not None and not anim.done(time.monotonic() - t0):
                     delay = anim.step(m, time.monotonic() - t0)
-                elif anim is not None:
-                    anim.clear(m)
-                    anim = None
+                elif t0 is not None and not handed_back:
+                    # The animation is over: the video plays on with the normal screen on top
+                    # (the now-playing CD for the song, and the logo if it's on).
+                    if anim is not None:
+                        anim.clear(m)
+                        anim = None
+                    handed_back = True
+                    self.idle_sig = "intro-video"
+                    self.overlay_sig = ""
+                if handed_back:
+                    self.update_overlay()
+                    self.session_osd()
                 ev = m.wait_event({"end-file"}, delay)
                 if ev:
                     break
